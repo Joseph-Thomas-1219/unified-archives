@@ -14,7 +14,8 @@ const path = require("path");
 const PORT = 3000;
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
 const RESULTS_PER_SOURCE = 50; // extra, since near-duplicates get grouped into one card
-const TIMEOUT_MS = 30000; // give up on an archive after 30 seconds (loc.gov can take 10-15)
+const TIMEOUT_MS = 30000; // give up on DPLA after 30 seconds (it usually answers in 1-2)
+const LOC_TIMEOUT_MS = 45000; // loc.gov can take 30+ seconds for a search it hasn't seen
 const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
 // ---------- Small helpers for messy archive data ----------
@@ -192,7 +193,7 @@ function politeLocFetch(url) {
     lastLocRequest = Date.now();
     return fetch(url, {
       headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(LOC_TIMEOUT_MS),
     });
   });
   locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
@@ -249,8 +250,38 @@ async function searchLoc(query) {
   const data = await response.json();
   return {
     total: (data.pagination && data.pagination.of) || 0,
-    results: (data.results || []).map(cleanLocItem),
+    results: reorderByWordsMatched(data.results || [], query).map(cleanLocItem),
   };
+}
+
+// The Library matches ANY of your words, so "black panthers" also brings in
+// "Panther Lake, N.J." and "U.S. Ship Panther". We don't remove anything (a
+// newspaper page can match inside its text, which we can't see), but records
+// whose title, subjects or description contain MORE of your words move up.
+// Ties keep the Library's own order.
+
+const SKIP_WORDS = new Set(["the", "of", "and", "in", "a", "an", "to", "for", "el", "la", "los", "las", "de", "del", "y", "en"]);
+
+// Lowercase and remove accents, so "México" matches "mexico".
+function plain(text) {
+  return text.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+// "panthers" -> "panther", so singular and plural both match.
+function searchWords(query) {
+  return [...new Set(plain(query).match(/[\p{L}\p{N}]+/gu) || [])]
+    .filter((w) => !SKIP_WORDS.has(w))
+    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w));
+}
+
+function reorderByWordsMatched(records, query) {
+  const words = searchWords(query);
+  const scored = records.map((r, position) => {
+    const text = plain([r.title, r.subject, r.description, r.contributor].flat().filter(Boolean).join(" "));
+    return { r, position, matched: words.filter((w) => text.includes(w)).length };
+  });
+  scored.sort((a, b) => b.matched - a.matched || a.position - b.position);
+  return scored.map((s) => s.r);
 }
 
 // ---------- Searching everything and merging ----------
