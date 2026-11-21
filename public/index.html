@@ -64,7 +64,8 @@
     <div id="results"></div>
 
     <footer>
-      Results from the <a href="https://dp.la">Digital Public Library of America</a>.
+      Results from the <a href="https://dp.la">Digital Public Library of America</a>
+      and the <a href="https://www.loc.gov">Library of Congress</a>.
       This site does not host any documents; each record belongs to the institution listed.
     </footer>
   </main>
@@ -88,12 +89,17 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Something went wrong.");
 
+        // e.g. "192 matches in DPLA, 841 in the Library of Congress"
+        const countText = Object.entries(data.counts)
+          .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${source === "DPLA" ? "DPLA" : "the " + source}`)
+          .join(", ");
+        const problemText = data.problems.length ? " Note: " + data.problems.join(" ") : "";
+
         if (data.results.length === 0) {
-          statusLine.textContent = "No results found.";
+          statusLine.textContent = "No results found." + problemText;
           return;
         }
-        statusLine.textContent =
-          `Showing ${data.results.length} of ${data.total.toLocaleString()} results from DPLA.`;
+        statusLine.textContent = `Showing ${data.results.length} results: ${countText}.` + problemText;
         data.results.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
       } catch (err) {
         statusLine.textContent = "Error: " + err.message;

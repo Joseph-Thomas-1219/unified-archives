@@ -1,10 +1,11 @@
-// server.js — the "middleman" between your web page and DPLA.
+// server.js — the "middleman" between your web page and the archives.
 //
 // What it does:
 //   1. Shows the search page (public/index.html) when you visit http://localhost:3000
-//   2. When the page asks for /api/search?q=something, it adds your secret
-//      DPLA key, asks DPLA, tidies up the answer, and sends it back to the page.
-// The key stays here on the server; the web page never sees it.
+//   2. When the page asks for /api/search?q=something, it searches DPLA and the
+//      Library of Congress at the same time, tidies up both answers, and merges
+//      them into one list.
+// The DPLA key stays here on the server; the web page never sees it.
 
 const http = require("http");
 const fs = require("fs");
@@ -12,11 +13,13 @@ const path = require("path");
 
 const PORT = 3000;
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
-const RESULTS_PER_PAGE = 20;
+const RESULTS_PER_SOURCE = 20;
+const TIMEOUT_MS = 15000; // give up on an archive after 15 seconds
+const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
-// ---------- Small helpers for DPLA's messy data ----------
+// ---------- Small helpers for messy archive data ----------
 
-// DPLA sometimes gives one value and sometimes a list. This always returns one.
+// Archives sometimes give one value and sometimes a list. This always returns one.
 function first(value) {
   return Array.isArray(value) ? value[0] : value;
 }
@@ -34,7 +37,37 @@ function safeLink(url) {
   return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
 }
 
-// Turn one DPLA record into the simple shape our page uses.
+// "prints and photographs division" -> "Prints and Photographs Division"
+function titleCase(text) {
+  const small = ["and", "of", "the", "for", "in", "on"];
+  return text
+    .split(" ")
+    .map((word, i) => (i > 0 && small.includes(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(" ");
+}
+
+// ---------- Remembering recent searches (the cache) ----------
+// If someone repeats a search within an hour, reuse the answer instead of
+// asking the archive again. This keeps us well under the archives' limits.
+
+const CACHE_HOURS = 1;
+const CACHE_MAX_ENTRIES = 500;
+const cache = new Map();
+
+function fromCache(key) {
+  const saved = cache.get(key);
+  if (saved && Date.now() - saved.time < CACHE_HOURS * 60 * 60 * 1000) return saved.data;
+  cache.delete(key);
+  return null;
+}
+
+function saveToCache(key, data) {
+  if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value); // drop the oldest
+  cache.set(key, { time: Date.now(), data });
+}
+
+// ---------- DPLA ----------
+
 function cleanDplaItem(doc) {
   const src = doc.sourceResource || {};
   const date = first(src.date);
@@ -52,20 +85,18 @@ function cleanDplaItem(doc) {
   };
 }
 
-// ---------- Asking DPLA ----------
-
 async function searchDpla(query) {
   const url = new URL("https://api.dp.la/v2/items");
   url.searchParams.set("q", query);
-  url.searchParams.set("page_size", RESULTS_PER_PAGE);
+  url.searchParams.set("page_size", RESULTS_PER_SOURCE);
   url.searchParams.set("api_key", DPLA_KEY);
 
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (response.status === 401 || response.status === 403) {
     throw new Error("DPLA rejected the API key. Check the key in your .env file.");
   }
   if (!response.ok) {
-    throw new Error(`DPLA had a problem (status ${response.status}). Try again in a minute.`);
+    throw new Error(`DPLA had a problem (status ${response.status}).`);
   }
 
   const data = await response.json();
@@ -73,6 +104,133 @@ async function searchDpla(query) {
     total: data.count || 0,
     results: (data.docs || []).map(cleanDplaItem),
   };
+}
+
+// ---------- Library of Congress ----------
+
+// Ask the Library at most once per second, one request at a time.
+const LOC_GAP_MS = 1000;
+let locLine = Promise.resolve(); // requests wait their turn in this line
+let lastLocRequest = 0;
+
+function politeLocFetch(url) {
+  const myTurn = locLine.then(async () => {
+    const wait = lastLocRequest + LOC_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastLocRequest = Date.now();
+    return fetch(url, {
+      headers: { "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  });
+  locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
+  return myTurn;
+}
+
+// The Library's "dates" field is the most consistent one: "1908",
+// "1951-08-08" for a newspaper issue, or "[1848 TO 1957]" for a range.
+// Ranges become "1848–1957".
+function cleanLocDate(text) {
+  if (typeof text !== "string") return null;
+  return text.replace(/[\[\]]/g, "").replace(" TO ", "–").trim() || null;
+}
+
+function cleanLocItem(r) {
+  const item = r.item || {};
+  const division = (r.partof || []).find((p) => typeof p === "string" && p.includes("division"));
+  const rights = first(item.rights_advisory) || first(item.rights) || first(r.rights) || null;
+  const thumb = safeLink(r.image_url);
+
+  return {
+    title: first(r.title) || "Untitled",
+    date: cleanLocDate(first(r.dates)) || r.date || null,
+    institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
+    thumbnail: thumb ? thumb.split("#")[0] : null, // drop the "#h=..&w=.." size note
+    rights: rights,
+    rightsIsLink: Boolean(safeLink(rights)),
+    link: safeLink(r.url) || safeLink(r.id),
+    source: "Library of Congress",
+  };
+}
+
+async function searchLoc(query) {
+  const url = new URL("https://www.loc.gov/search/");
+  url.searchParams.set("q", query);
+  url.searchParams.set("fo", "json");
+  url.searchParams.set("c", RESULTS_PER_SOURCE);
+  url.searchParams.set("at", "results,pagination"); // only the parts we use
+  // Only items you can actually look at online (skips catalog-only entries).
+  // Note: in this filter "|" means AND, not OR. Every digitized document we've
+  // seen (scans, PDFs, newspapers) has an image, so "image" alone covers them.
+  // Audio and video recordings are left out for now.
+  url.searchParams.set("fa", "online-format:image");
+
+  const response = await politeLocFetch(url);
+  if (response.status === 429) {
+    throw new Error("The Library of Congress is getting too many requests. Try again in a minute.");
+  }
+  if (!response.ok) {
+    throw new Error(`The Library of Congress had a problem (status ${response.status}).`);
+  }
+
+  const data = await response.json();
+  return {
+    total: (data.pagination && data.pagination.of) || 0,
+    results: (data.results || []).map(cleanLocItem),
+  };
+}
+
+// ---------- Searching everything and merging ----------
+
+const SOURCES = [
+  { name: "DPLA", search: searchDpla },
+  { name: "Library of Congress", search: searchLoc },
+];
+
+// Ask one archive, using the cache when we can.
+async function searchOneSource(source, query) {
+  const key = `${source.name}|${query.toLowerCase()}`;
+  const saved = fromCache(key);
+  if (saved) return saved;
+  const fresh = await source.search(query);
+  saveToCache(key, fresh); // only successful answers are remembered
+  return fresh;
+}
+
+// Take turns: DPLA #1, LoC #1, DPLA #2, LoC #2, ...
+function takeTurns(lists) {
+  const merged = [];
+  const longest = Math.max(0, ...lists.map((list) => list.length));
+  for (let i = 0; i < longest; i++) {
+    for (const list of lists) {
+      if (list[i]) merged.push(list[i]);
+    }
+  }
+  return merged;
+}
+
+async function searchAll(query) {
+  // Ask every archive at the same time; if one fails, keep the others.
+  const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query)));
+
+  const counts = {};
+  const problems = [];
+  const lists = [];
+  answers.forEach((answer, i) => {
+    const name = SOURCES[i].name;
+    if (answer.status === "fulfilled") {
+      counts[name] = answer.value.total;
+      lists.push(answer.value.results);
+    } else {
+      const reason = answer.reason && answer.reason.name === "TimeoutError"
+        ? `${name} took too long to answer.`
+        : answer.reason.message;
+      console.error(`${name} search failed:`, reason);
+      problems.push(reason);
+    }
+  });
+
+  return { results: takeTurns(lists), counts, problems };
 }
 
 // ---------- The web server itself ----------
@@ -90,13 +248,11 @@ const server = http.createServer(async (req, res) => {
     const query = (url.searchParams.get("q") || "").trim();
     if (!query) return sendJson(res, 400, { error: "Type something to search for." });
 
-    try {
-      const dpla = await searchDpla(query);
-      return sendJson(res, 200, dpla);
-    } catch (err) {
-      console.error("Search failed:", err.message);
-      return sendJson(res, 502, { error: err.message });
+    const combined = await searchAll(query);
+    if (combined.problems.length === SOURCES.length) {
+      return sendJson(res, 502, { error: combined.problems.join(" ") });
     }
+    return sendJson(res, 200, combined);
   }
 
   // Anything else: show the search page
