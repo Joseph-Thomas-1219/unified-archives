@@ -21,7 +21,9 @@ Early development. Working now:
 - An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
 - Result details: rest the pointer on a result (or click "Details ▾"; tap on phones) to see its creator, place, language, description with your search words highlighted, subject headings (click one to search for it) and collection.
 
-Next: citations and a saved list you can export to Zotero.
+- Cite and save: each result has a Chicago-style citation to copy, and a Save button. Saved sources (kept in your browser only) can be copied as a bibliography, downloaded for Zotero (.ris: in Zotero, File → Import) or as a spreadsheet (.csv).
+
+Next: deploy it as a public site, then request Europeana's project key.
 
 ## Running it on your own computer
 

@@ -59,6 +59,42 @@
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
 
+    /* ---------- Save and Cite ---------- */
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    button#saved-button {
+      padding: 6px 12px; font: 600 0.9rem system-ui, sans-serif;
+      color: var(--accent); background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    button.action {
+      padding: 3px 10px; font: 0.82rem/1.4 system-ui, sans-serif;
+      color: var(--accent); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    }
+    button.action:hover, button.action:focus-visible { border-color: var(--accent); }
+    button.action[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+    .citation {
+      margin-top: 10px; padding: 10px 12px; font-size: 0.9rem; line-height: 1.45;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    }
+    .citation[hidden] { display: none; }
+    .citation p { margin: 0 0 8px; }
+    .citation .note, .saved-note { font: 0.78rem system-ui, sans-serif; color: var(--muted); }
+    dialog#saved-dialog {
+      width: calc(100% - 32px); max-width: 720px; padding: 0;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
+    }
+    dialog#saved-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+    .saved-head, .saved-foot { padding: 14px 18px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .saved-head { justify-content: space-between; border-bottom: 1px solid var(--border); }
+    .saved-head h2 { margin: 0; font-size: 1.2rem; }
+    .saved-foot { border-top: 1px solid var(--border); }
+    .saved-body { padding: 4px 18px; max-height: 55vh; overflow-y: auto; }
+    .saved-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .saved-item:last-child { border-bottom: 0; }
+    .saved-item p { flex: 1; margin: 0; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
+    .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem system-ui, sans-serif; }
+    button.quiet { color: var(--accent); background: var(--bg); border: 1px solid var(--border); }
+
     /* ---------- Result details: a panel that floats just below the card ---------- */
     .result { position: relative; }
     .result .text { flex: 1 1 auto; }
@@ -154,7 +190,10 @@
 </head>
 <body>
   <main>
-    <h1>Unified Archives</h1>
+    <div class="topbar">
+      <h1>Unified Archives</h1>
+      <button type="button" id="saved-button" aria-haspopup="dialog">★ Saved (0)</button>
+    </div>
     <p class="tagline">Search digitized primary sources. Every result links back to the original record.</p>
 
     <form id="search-form">
@@ -174,6 +213,22 @@
     </details>
     <p id="cards-hint" hidden></p>
     <div id="results"></div>
+
+    <!-- The saved-sources window, opened by the "★ Saved" button. -->
+    <dialog id="saved-dialog" aria-labelledby="saved-title">
+      <div class="saved-head">
+        <h2 id="saved-title">Saved sources</h2>
+        <button type="button" class="quiet" id="saved-close">Close</button>
+      </div>
+      <div class="saved-body" id="saved-list"></div>
+      <div class="saved-foot">
+        <button type="button" id="copy-all">Copy all citations</button>
+        <button type="button" class="quiet" id="export-ris">Download for Zotero (.ris)</button>
+        <button type="button" class="quiet" id="export-csv">Download spreadsheet (.csv)</button>
+        <button type="button" class="quiet" id="remove-all">Remove all</button>
+        <p class="saved-note" id="saved-note"></p>
+      </div>
+    </dialog>
 
     <footer>
       Results from the <a href="https://dp.la">Digital Public Library of America</a>,
@@ -556,6 +611,33 @@
         text.appendChild(p);
       }
 
+      // Save and Cite.
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const saveButton = document.createElement("button");
+      saveButton.type = "button";
+      saveButton.className = "action";
+      const showSaved = () => {
+        const on = isSaved(item);
+        saveButton.setAttribute("aria-pressed", on ? "true" : "false");
+        saveButton.textContent = on ? "★ Saved" : "☆ Save";
+      };
+      showSaved();
+      saveButton.addEventListener("click", () => { toggleSaved(item); showSaved(); });
+
+      const citeButton = document.createElement("button");
+      citeButton.type = "button";
+      citeButton.className = "action";
+      citeButton.textContent = "Cite";
+      citeButton.setAttribute("aria-expanded", "false");
+      const citeBox = makeCitationBox(item);
+      citeButton.addEventListener("click", () => {
+        citeBox.hidden = !citeBox.hidden;
+        citeButton.setAttribute("aria-expanded", citeBox.hidden ? "false" : "true");
+      });
+      actions.append(saveButton, citeButton);
+      text.append(actions, citeBox);
+
       card.appendChild(text);
 
       // The details panel and the "Details ▾" button that opens it. Cards
@@ -577,6 +659,323 @@
       }
       return card;
     }
+
+    // ---------- Citations (Chicago style, bibliography form) ----------
+    // A citation is built as a list of pieces, some in italics, so the same
+    // pieces can be shown on the page, copied as formatted text, or copied plain.
+    //   Shearer, John. [Image from LOOK - Job 70-5607 titled Black Panthers]. 1970.
+    //   Look Collection. Library of Congress, Prints and Photographs Division.
+    //   https://www.loc.gov/item/... Accessed November 21, 2026.
+    // Archive records vary, so the page reminds people to check it.
+
+    // Titles in italics: published works. Everything else (photos, letters,
+    // recordings, single newspaper pages) goes in quotation marks.
+    const ITALIC_TYPES = new Set(["Book", "Periodical", "Film/Video"]);
+    const AGGREGATOR_NAMES = { "DPLA": "Digital Public Library of America", "Europeana": "Europeana" };
+
+    // Add a period unless the text already ends with . ? or !
+    const withPeriod = (text) => (/[.?!]$/.test(text) ? text : text + ".");
+    const longDate = (date) => new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+
+    // Catalog dates to Chicago style: "1970-01-05" -> "January 5, 1970",
+    // "1967-05" -> "May 1967". Anything else ("ca. 1906-1920", "1848–1957")
+    // stays as the archive wrote it.
+    const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
+      "August", "September", "October", "November", "December"];
+    function citationDate(date) {
+      const full = date.match(/^(\d{4})[-/](\d{2})[-/](\d{2})(?:T.*)?$/);
+      if (full && +full[2] >= 1 && +full[2] <= 12) return `${MONTH_NAMES[full[2] - 1]} ${+full[3]}, ${full[1]}`;
+      const month = date.match(/^(\d{4})[-/](\d{2})$/);
+      if (month && +month[2] >= 1 && +month[2] <= 12) return `${MONTH_NAMES[month[2] - 1]} ${month[1]}`;
+      return date;
+    }
+
+    function citationPieces(item, accessed) {
+      const pieces = [];
+      const add = (text, italic = false) => pieces.push({ text, italic });
+      const title = item.title.trim()
+        .replace(/\s+:\s*/g, ": ") // catalog style "Title : subtitle" -> "Title: subtitle"
+        .replace(/\s*[,:;/]$/, "");
+
+      if (item.citationCreators && item.citationCreators.length) add(withPeriod(item.citationCreators.join("; ")) + " ");
+      if (title.startsWith("[")) {
+        add(withPeriod(title) + " "); // a cataloger's description, not a real title: no quotes or italics
+      } else if (ITALIC_TYPES.has(item.type)) {
+        add(title, true);
+        add(/[.?!]$/.test(title) ? " " : ". ");
+      } else {
+        add(`“${withPeriod(title)}” `); // Chicago puts the period inside the quotation marks
+      }
+      if (item.date) add(withPeriod(citationDate(item.date)) + " ");
+      if (item.collection) add(withPeriod(item.collection) + " ");
+      if (item.institution) add(withPeriod(item.institution) + " ");
+      const via = AGGREGATOR_NAMES[item.source];
+      if (via && via !== item.institution) add(`${via}. `);
+      if (item.link) add(`${item.link}. `);
+      add(`Accessed ${longDate(accessed)}.`);
+      return pieces;
+    }
+
+    const citationText = (item, accessed) => citationPieces(item, accessed).map((p) => p.text).join("").trim();
+
+    function citationHTML(item, accessed) {
+      const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return citationPieces(item, accessed).map((p) => (p.italic ? `<i>${escape(p.text)}</i>` : escape(p.text))).join("").trim();
+    }
+
+    // Put a citation into an element, with real italics.
+    function appendCitation(parent, item, accessed) {
+      for (const piece of citationPieces(item, accessed)) {
+        if (piece.italic) {
+          const i = document.createElement("i");
+          i.textContent = piece.text;
+          parent.appendChild(i);
+        } else {
+          parent.append(piece.text);
+        }
+      }
+    }
+
+    // The box that opens under a card when you click Cite.
+    function makeCitationBox(item) {
+      const box = document.createElement("div");
+      box.className = "citation";
+      box.hidden = true;
+      const p = document.createElement("p");
+      appendCitation(p, item, savedEntry(item)?.savedAt || new Date());
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "action";
+      copy.textContent = "Copy citation";
+      copy.addEventListener("click", () => copyCitations([item], copy));
+      const note = document.createElement("p");
+      note.className = "note";
+      note.textContent = "Chicago style, built from the archive's record. Check it against your style guide before using it.";
+      box.append(p, copy, note);
+      return box;
+    }
+
+    // Copy one or more citations, with italics where the program pasted into
+    // supports them (Word, Google Docs) and plain text everywhere else.
+    async function copyCitations(items, button) {
+      const accessed = (item) => savedEntry(item)?.savedAt || new Date();
+      const plain = items.map((item) => citationText(item, accessed(item))).join("\n\n");
+      const html = items.map((item) => `<p>${citationHTML(item, accessed(item))}</p>`).join("");
+      const original = button.textContent;
+      try {
+        if (window.ClipboardItem) {
+          await navigator.clipboard.write([new ClipboardItem({
+            "text/plain": new Blob([plain], { type: "text/plain" }),
+            "text/html": new Blob([html], { type: "text/html" }),
+          })]);
+        } else {
+          await navigator.clipboard.writeText(plain);
+        }
+        button.textContent = "Copied ✓";
+      } catch {
+        // Some browsers refuse the modern clipboard; the older method copies
+        // plain text (no italics) by selecting it in a hidden box.
+        button.textContent = copyTheOldWay(plain) ? "Copied ✓ (without italics)" : "Couldn't copy; select the text instead";
+      }
+      setTimeout(() => (button.textContent = original), 2500);
+    }
+
+    function copyTheOldWay(text) {
+      const box = document.createElement("textarea");
+      box.value = text;
+      box.setAttribute("readonly", "");
+      box.style.position = "fixed";
+      box.style.opacity = "0";
+      // Inside the saved window if it's open, since a modal window blocks the page behind it.
+      (savedDialog.open ? savedDialog : document.body).appendChild(box);
+      box.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      box.remove();
+      return ok;
+    }
+
+    // ---------- Saved sources (kept in this browser only) ----------
+    // Saved sources are stored with the browser's localStorage, on this
+    // computer only: nothing is sent to a server. A private window or clearing
+    // browser data removes them, which the saved window says.
+
+    const SAVED_KEY = "unified-archives-saved-v1";
+    let saved = [];
+    let storageWorks = true;
+    try {
+      saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || [];
+    } catch {
+      storageWorks = false;
+    }
+
+    function storeSaved() {
+      try {
+        localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+        storageWorks = true;
+      } catch {
+        storageWorks = false; // still kept until the page is closed
+      }
+      document.getElementById("saved-button").textContent = `★ Saved (${saved.length})`;
+    }
+
+    // Same item = same link (or, without one, same archive, title and date).
+    const savedKey = (item) => item.link || `${item.source}|${item.title}|${item.date}`;
+    const savedEntry = (item) => saved.find((entry) => entry.key === savedKey(item));
+    const isSaved = (item) => Boolean(savedEntry(item));
+
+    function toggleSaved(item) {
+      if (isSaved(item)) {
+        saved = saved.filter((entry) => entry.key !== savedKey(item));
+      } else {
+        // Keep everything a citation or export needs, plus the date it was
+        // saved, which becomes the citation's "Accessed" date.
+        const fields = ["title", "date", "type", "institution", "collection", "source", "link", "rights",
+          "citationCreators", "creators", "places", "languages", "subjects", "description"];
+        const entry = { key: savedKey(item), savedAt: new Date().toISOString() };
+        for (const f of fields) entry[f] = item[f] ?? null;
+        saved.push(entry);
+      }
+      storeSaved();
+    }
+
+    // The saved-sources window.
+    const savedDialog = document.getElementById("saved-dialog");
+    document.getElementById("saved-button").addEventListener("click", () => {
+      drawSavedList();
+      savedDialog.showModal();
+    });
+    document.getElementById("saved-close").addEventListener("click", () => savedDialog.close());
+    savedDialog.addEventListener("close", () => {
+      if (allResults.length) showResults(); // refresh the ☆/★ on the cards
+    });
+
+    // Bibliography order: alphabetical by the citation text.
+    const sortedSaved = () =>
+      [...saved].sort((a, b) => citationText(a, a.savedAt).localeCompare(citationText(b, b.savedAt)));
+
+    function drawSavedList() {
+      const list = document.getElementById("saved-list");
+      list.innerHTML = "";
+      const note = document.getElementById("saved-note");
+      note.textContent = storageWorks
+        ? "Saved in this browser only, on this computer. Clearing your browser data removes them. To use the Zotero file: in Zotero, choose File → Import and pick the downloaded file."
+        : "This browser isn't letting the site store anything (a private window?), so these will disappear when you close the page. Download them before you leave.";
+      for (const button of ["copy-all", "export-ris", "export-csv", "remove-all"]) {
+        document.getElementById(button).disabled = saved.length === 0;
+      }
+      if (!saved.length) {
+        const empty = document.createElement("p");
+        empty.className = "saved-note";
+        empty.style.padding = "12px 0";
+        empty.textContent = "Nothing saved yet. Click ☆ Save on any result to add it here.";
+        list.appendChild(empty);
+        return;
+      }
+      for (const entry of sortedSaved()) {
+        const row = document.createElement("div");
+        row.className = "saved-item";
+        const p = document.createElement("p");
+        appendCitation(p, entry, entry.savedAt);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "action";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", `Remove ${entry.title}`);
+        remove.addEventListener("click", () => {
+          saved = saved.filter((e) => e.key !== entry.key);
+          storeSaved();
+          drawSavedList();
+        });
+        row.append(p, remove);
+        list.appendChild(row);
+      }
+    }
+
+    document.getElementById("copy-all").addEventListener("click", (e) => copyCitations(sortedSaved(), e.currentTarget));
+    document.getElementById("remove-all").addEventListener("click", () => {
+      if (!confirm(`Remove all ${saved.length} saved sources? This can't be undone.`)) return;
+      saved = [];
+      storeSaved();
+      drawSavedList();
+    });
+
+    // ---------- Exports ----------
+
+    // Hand the browser a file to save, e.g. "unified-archives-sources-2026-11-21.ris".
+    function downloadFile(extension, text, type) {
+      const today = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `unified-archives-sources-${today}.${extension}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // RIS: the file format Zotero (and EndNote, Mendeley) imports. The tags and
+    // types below follow Zotero's own RIS importer: DB becomes Zotero's
+    // "Archive" field, DP its "Library Catalog", AV "Loc. in Archive", Y2
+    // "Accessed". Plain texts use MANSCPT because the generic GEN type imports
+    // as a journal article.
+    const RIS_TYPES = {
+      "Image": "ART", "Object": "ART", "Text": "MANSCPT", "Manuscript": "MANSCPT", "Sheet music": "MANSCPT",
+      "Book": "BOOK", "Newspaper": "NEWS", "Periodical": "MGZN", "Map": "MAP", "Audio": "SOUND",
+      "Film/Video": "VIDEO", "Web page": "ELEC", "Web archive": "ELEC",
+    };
+    const SOURCE_NAMES = { "DPLA": "Digital Public Library of America", "Library of Congress": "Library of Congress", "Europeana": "Europeana" };
+
+    function toRIS(entries) {
+      const oneLine = (v) => String(v).replace(/\s+/g, " ").trim();
+      const lines = [];
+      const tag = (name, value) => { if (value) lines.push(`${name}  - ${oneLine(value)}`); };
+      for (const e of entries) {
+        tag("TY", RIS_TYPES[e.type] || "MANSCPT");
+        tag("TI", e.title);
+        (e.citationCreators || []).forEach((name) => tag("AU", name));
+        tag("DA", e.date);
+        tag("DB", e.institution);
+        tag("AV", e.collection);
+        tag("DP", SOURCE_NAMES[e.source] || e.source);
+        tag("UR", e.link);
+        tag("Y2", e.savedAt.slice(0, 10).replace(/-/g, "/"));
+        (e.languages || []).forEach((lang) => tag("LA", lang));
+        (e.subjects || []).forEach((subject) => tag("KW", niceCase(subject)));
+        const notes = [
+          e.description,
+          e.places && e.places.length ? `Place: ${e.places.join(", ")}` : "",
+          e.rights ? `Rights: ${e.rights}` : "",
+        ].filter(Boolean).join(" | ");
+        tag("N1", notes);
+        lines.push("ER  - ", "");
+      }
+      return lines.join("\r\n");
+    }
+
+    // CSV: opens in Excel, Numbers or Google Sheets. The invisible mark at the
+    // start tells Excel the file is UTF-8, so accents like "Revolución" survive.
+    function toCSV(entries) {
+      const columns = [
+        ["Citation", (e) => citationText(e, e.savedAt)], ["Title", (e) => e.title], ["Creator", (e) => (e.creators || []).join("; ")],
+        ["Date", (e) => e.date], ["Type", (e) => e.type], ["Held by", (e) => e.institution], ["Collection", (e) => e.collection],
+        ["Found via", (e) => e.source], ["Link", (e) => e.link], ["Rights", (e) => e.rights],
+        ["Subjects", (e) => (e.subjects || []).join("; ")], ["Place", (e) => (e.places || []).join("; ")],
+        ["Language", (e) => (e.languages || []).join("; ")], ["Saved on", (e) => e.savedAt.slice(0, 10)],
+      ];
+      const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const rows = [columns.map(([name]) => cell(name)).join(",")];
+      for (const e of entries) rows.push(columns.map(([, get]) => cell(get(e))).join(","));
+      return "﻿" + rows.join("\r\n");
+    }
+
+    document.getElementById("export-ris").addEventListener("click", () =>
+      downloadFile("ris", toRIS(sortedSaved()), "application/x-research-info-systems"));
+    document.getElementById("export-csv").addEventListener("click", () =>
+      downloadFile("csv", toCSV(sortedSaved()), "text/csv;charset=utf-8"));
+
+    storeSaved(); // show the right count on the "★ Saved" button when the page opens
 
     // ---------- The details panel ----------
 

@@ -72,15 +72,20 @@ function languageNames(value) {
 // "KPFA (Radio station : Berkeley, Calif.)") are left as the archive wrote
 // them, since flipping those would garble them. Web addresses are dropped.
 function tidyCreators(value) {
+  return citationCreators(value).map((v) => {
+    const parts = v.match(/^([^,()\d]+),\s*([^,()\d]+?)\.?$/); // exactly "Last, First"
+    return parts ? `${parts[2].trim()} ${parts[1].trim()}` : v;
+  });
+}
+
+// The same names in catalog order ("Shearer, John"), which is how a
+// bibliography lists them. Used for citations and Zotero exports.
+function citationCreators(value) {
   return [...new Set(
     textList(value)
       .flatMap((v) => v.split(/\s*;\s*/))
       .filter((v) => v && !/^https?:/i.test(v))
       .map((v) => (v === v.toLowerCase() ? titleCase(v) : v)) // all lowercase (loc.gov) -> Title Case
-      .map((v) => {
-        const parts = v.match(/^([^,()\d]+),\s*([^,()\d]+?)\.?$/); // exactly "Last, First"
-        return parts ? `${parts[2].trim()} ${parts[1].trim()}` : v;
-      })
   )].slice(0, 3);
 }
 
@@ -199,6 +204,7 @@ function cleanDplaItem(doc) {
     languages: languageNames(src.language),
     // Shown in the card's details panel:
     creators: tidyCreators(src.creator),
+    citationCreators: citationCreators(src.creator),
     places: textList(src.spatial).slice(0, 2),
     collection: textList(src.collection)[0] || null,
   };
@@ -422,6 +428,7 @@ function cleanLocItem(r) {
     // Shown in the card's details panel. The Library writes places and
     // collections in lowercase ("chicago", "look collection").
     creators: tidyCreators(r.contributor),
+    citationCreators: citationCreators(r.contributor),
     places: textList(r.location).slice(0, 2).map((p) => titleCase(p)),
     collection: (() => {
       const name = (r.partof || []).find(
@@ -541,6 +548,7 @@ function cleanEuropeanaItem(item) {
     // Shown in the card's details panel. Europeana's collection names are
     // internal codes ("342_Hispana_IURISDigital"), so they're left out.
     creators: tidyCreators(item.dcCreator),
+    citationCreators: citationCreators(item.dcCreator),
     places: europeanaPlaces(item),
     collection: null,
   };
