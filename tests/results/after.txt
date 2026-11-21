@@ -1,8 +1,8 @@
-Relevance check: after — 2026-11-21T05:08:38.257Z
+Relevance check: after — 2026-11-21T20:41:51.387Z
 
-=== "black panthers"  (1.0s)
+=== "black panthers"  (40.6s)
 Goal: Period (1966-1980) flyers, posters, clippings, recordings, trial photos on top; animals, ships, places at the bottom
-Top 15 by archive: {"DPLA":7,"Library of Congress":6,"Europeana":2} | total cards: 57
+Top 15 by archive: {"DPLA":8,"Library of Congress":5,"Europeana":2} | total cards: 57
 Core period worked out by the site: 1969-1973
  1. DPLA Audio       1970-01-05   Charles Garry : attorney for the Black Panthers — Pacifica Radio Archives [strong 12.5]
  2. LoC  Image       1970         [Image from LOOK - Job 70-5607 titled Black Panthers] (+10) — Library of Congress, Prints and Pho [strong 12.5]
@@ -15,51 +15,53 @@ Core period worked out by the site: 1969-1973
  9. DPLA Film/Video  1969-06-16   Oak Park - Black Panthers — Center for Sacramento History [strong 12.3]
 10. DPLA Image       1969-09      Black Panthers (+19) — Special Collections and University  [strong 12.1]
 11. LoC  Image       1970         The Black Panther : All power to the people — Library of Congress, Prints and Pho [strong 10.9]
-12. LoC  Image       1970         Open forum : member of Black Panther Party to speak : May 14 ... — Library of Congress, Prints and Pho [strong 10.6]
-13. DPLA Image       1971-01-13T0 Black Panthers — Chapman University, Frank Mt. Pleas [strong 11.9]
-14. LoC  Image       1970         Black Panther poster by Emory Douglas, New York, Lower East Side, 1970 — Library of Congress, Prints and Pho [strong 10.5]
-15. DPLA Text        1970         Defend the Black Panthers — University of Washington [strong 11.2]
+12. DPLA Text        1970         Defend the Black Panthers — University of Washington [strong 11.2]
+13. LoC  Image       1970         Open forum : member of Black Panther Party to speak : May 14 ... — Library of Congress, Prints and Pho [strong 10.6]
+14. DPLA Image       1971-01-13T0 Black Panthers — Chapman University, Frank Mt. Pleas [strong 11.9]
+15. DPLA Text        1969-1978    Black Panthers [Press] — UC San Francisco, Library, Special  [strong 10.0]
 
-=== "black panthers" 1965-1975  (2.8s)
+=== "black panthers" 1965-1975  (45.0s)
 Goal: Same, all within 1965-1975
-Top 15 by archive: {"DPLA":6,"Library of Congress":5,"Europeana":4} | total cards: 60
+Top 15 by archive: {"DPLA":11,"Europeana":4} | total cards: 21
+Problems: Results from the Library of Congress are still on their way, so this list doesn't include them yet. Try the search again in a minute.
  1. DPLA Audio       1970-01-05   Charles Garry : attorney for the Black Panthers — Pacifica Radio Archives [strong 12.5]
- 2. LoC  Image       1970         [Image from LOOK - Job 70-5607 titled Black Panthers] (+10) — Library of Congress, Prints and Pho [strong 12.5]
- 3. Eur  Image       1970         Black Panthers Vrijheidsschool — International Institute of Social H [strong 6.4]
- 4. DPLA Film/Video  1967-05      [Black Panthers] (+27) — Center for Sacramento History [strong 12.4]
- 5. LoC  Image       1967         Members of the Black Panther Party are met on the State Capitol steps  — Library of Congress, Prints and Pho [strong 12.0]
- 6. Eur  Image       1970         Stop moord op Black Panthers — International Institute of Social H [strong 6.4]
- 7. DPLA Film/Video  1969-06-16   Oak Park - Black Panthers — Center for Sacramento History [strong 12.4]
- 8. LoC  Image       1970         Black Panther Convention, Lincoln Memorial (+1) — Library of Congress, Prints and Pho [strong 11.0]
- 9. Eur  Image       1973         The Black Panthers demonstrating in Ashdod. (+17) — National Library of Israel [strong 6.4]
-10. DPLA Image       1969-09      Black Panthers (+19) — Special Collections and University  [strong 12.1]
-11. LoC  Image       1970         The Black Panther : All power to the people — Library of Congress, Prints and Pho [strong 10.9]
-12. Eur  Image       1973         הפנתרים השחורים. (+29) — National Library of Israel [strong 5.5]
-13. DPLA Image       1971-01-13T0 Black Panthers — Chapman University, Frank Mt. Pleas [strong 11.9]
-14. LoC  Image       1970         Open forum : member of Black Panther Party to speak : May 14 ... — Library of Congress, Prints and Pho [strong 10.7]
-15. DPLA Text        1970         Defend the Black Panthers — University of Washington [strong 11.2]
+ 2. Eur  Image       1970         Black Panthers Vrijheidsschool — International Institute of Social H [strong 6.4]
+ 3. DPLA Film/Video  1967-05      [Black Panthers] (+27) — Center for Sacramento History [strong 12.4]
+ 4. Eur  Image       1970         Stop moord op Black Panthers — International Institute of Social H [strong 6.4]
+ 5. DPLA Film/Video  1969-06-16   Oak Park - Black Panthers — Center for Sacramento History [strong 12.4]
+ 6. Eur  Image       1973         The Black Panthers demonstrating in Ashdod. (+17) — National Library of Israel [strong 6.4]
+ 7. DPLA Image       1969-09      Black Panthers (+19) — Special Collections and University  [strong 12.1]
+ 8. DPLA Text        1970         Defend the Black Panthers — University of Washington [strong 11.2]
+ 9. Eur  Image       1973         הפנתרים השחורים. (+29) — National Library of Israel [strong 5.5]
+10. DPLA Image       1971-01-13T0 Black Panthers — Chapman University, Frank Mt. Pleas [strong 11.9]
+11. DPLA Text        1969-1978    Black Panthers [Press] — UC San Francisco, Library, Special  [strong 10.0]
+12. DPLA Text        1969-11-11T0 [News Script: Black Panthers] (+6) — UNT Libraries Special Collections [strong 9.9]
+13. DPLA -           1968         Black Panthers — National Museum of American History [strong 9.6]
+14. DPLA Text        1969-12-08T2 [News Script: LA Black Panthers] — UNT Libraries Special Collections [strong 9.6]
+15. DPLA Audio       1968-04-10   ["Are the Black Panthers Violent?" Panel Discussion] — UC Berkeley, Ethnic Studies Library [strong 8.4]
 
-=== "gold rush letters"  (0.9s)
+=== "gold rush letters"  (45.0s)
 Goal: Letters, diaries, accounts from the 1849-1850s Gold Rush first; novels and people named Gold or Rush lower
-Top 15 by archive: {"DPLA":9,"Library of Congress":4,"Europeana":2} | total cards: 88
-Core period worked out by the site: 1857-1938
+Top 15 by archive: {"DPLA":13,"Europeana":2} | total cards: 53
+Core period worked out by the site: 1930-1938
+Problems: Results from the Library of Congress are still on their way, so this list doesn't include them yet. Try the search again in a minute.
  1. DPLA Text                     Henry Sterling Bloom gold rush letters and Bloom family miscellany, 18 — California State Library [strong 10.5]
- 2. LoC  Book        1851         History of the San Francisco Committee of Vigilance of 1851 : a study  — Library of Congress [strong 5.7]
- 3. Eur  Image       1895-01-01–1 Klocka — Bohuslän Museum [strong 5.5]
- 4. DPLA -           1930-01-01T0 A Yankee trader in the gold rush : the letters of Franklin A. Buck — Boston Public Library [strong 10.4]
- 5. LoC  Book        1857         Life on the plains and among the diggings; being scenes and adventures — Library of Congress [strong 4.1]
- 6. DPLA Text        1930         A Yankee trader in the gold rush; the letters of Franklin A. Buck — University of Virginia [strong 9.0]
- 7. DPLA Text        1938         California letters of the gold rush period : the correspondence of Joh — University of California [strong 8.9]
- 8. DPLA Text                     Off for California : the letters, log and sketches of William H. Douga — University of California [strong 8.9]
- 9. DPLA Text        1959         Letters of the Pike's Peak gold rush : or, Early day letters from Aura — University of Michigan [strong 3.9]
-10. DPLA Text        1860-04-13   Great expectations, Pony Express — Claremont Colleges Library [other 5.7]
-11. LoC  Book        1885         Life and letters of Thomas Gold Appleton — Library of Congress [other 4.9]
-12. Eur  Text        2018-04-08   TOUJOURS PLUS VERS L’OUEST, MARCHE TOURMENTÉE D’UNE FAMILLE VERS LA LI — Europeana 1914-1918 [other -2.5]
-13. DPLA Text        1861-06-08   Anti Abolitionist sentiments — Claremont Colleges Library [other 4.7]
-14. LoC  Book        1870         A few letters and speeches of the late Civil War. — Library of Congress [other 4.3]
-15. DPLA Text        1859-05-15   Contemplates a trip from Utah to UK — Claremont Colleges Library [other 4.6]
+ 2. Eur  Image       1895-01-01–1 Klocka — Bohuslän Museum [strong 2.5]
+ 3. DPLA -           1930-01-01T0 A Yankee trader in the gold rush : the letters of Franklin A. Buck — Boston Public Library [strong 10.4]
+ 4. DPLA Text        1930         A Yankee trader in the gold rush; the letters of Franklin A. Buck — University of Virginia [strong 9.0]
+ 5. DPLA Text        1938         California letters of the gold rush period : the correspondence of Joh — University of California [strong 8.9]
+ 6. DPLA Text                     Off for California : the letters, log and sketches of William H. Douga — University of California [strong 8.9]
+ 7. DPLA Text        1959         Letters of the Pike's Peak gold rush : or, Early day letters from Aura — University of Michigan [strong 3.9]
+ 8. DPLA Text        1860-04-13   Great expectations, Pony Express — Claremont Colleges Library [other 2.7]
+ 9. Eur  Text        2018-04-08   TOUJOURS PLUS VERS L’OUEST, MARCHE TOURMENTÉE D’UNE FAMILLE VERS LA LI — Europeana 1914-1918 [other -2.5]
+10. DPLA Text                     William V. Mellor, Sacramento, California, to Samuel Mellor — Marietta College [other 1.8]
+11. DPLA Text        1861-06-08   Anti Abolitionist sentiments — Claremont Colleges Library [other 1.7]
+12. DPLA Text        1859-05-15   Contemplates a trip from Utah to UK — Claremont Colleges Library [other 1.6]
+13. DPLA Text        1857-12-15   Rough going — Claremont Colleges Library [other 1.6]
+14. DPLA Text        1864-08-14   Black Republican Administration — Claremont Colleges Library [other 1.6]
+15. DPLA Text        1859-08-22   No law here (Utah Territory), Indians treated shamefully — Claremont Colleges Library [other 1.6]
 
-=== "suffrage parade"  (0.4s)
+=== "suffrage parade"  (36.9s)
 Goal: 1910s parade photos and programs; every archive represented in the top 10
 Top 15 by archive: {"DPLA":7,"Library of Congress":6,"Europeana":2} | total cards: 69
 Core period worked out by the site: 1913-1914
@@ -76,45 +78,45 @@ Core period worked out by the site: 1913-1914
 11. LoC  Image       1911-05-06   New York City Suffrage Parade photograph, top left — Library of Congress, Rare Book and  [strong 10.4]
 12. LoC  Image       1911-05-06   New York City Suffrage parade photograph top right — Library of Congress, Rare Book and  [strong 10.4]
 13. DPLA Image       circa 1911   Margaret A. Haley in a women's suffrage parade — Chicago History Museum [strong 7.6]
-14. LoC  Image       1911-05-06   New York City Suffrage Parade photograph, bottom right — Library of Congress, Rare Book and  [strong 10.4]
-15. DPLA Image       1912         Woman suffrage - [The Lawyers' section - Ten thousand women suffragist — Irma and Paul Milstein Division of  [strong 6.9]
+14. DPLA -           1913         Nurses March in Suffrage Parade. — Cornell University [strong 6.8]
+15. LoC  Image       1911-05-06   New York City Suffrage Parade photograph, bottom right — Library of Congress, Rare Book and  [strong 10.4]
 
-=== "volador"  (0.8s)
+=== "volador"  (1.2s)
 Goal: The ritual, the Mexico City market, Spanish-language newspapers all present; USS Volador grouped
 Top 15 by archive: {"DPLA":6,"Library of Congress":1,"Europeana":8} | total cards: 72
 Core period worked out by the site: 1935-1947
  1. DPLA Image       ca. 1906-192 El Volador, Mexico. — SMU Libraries [strong 8.5]
  2. LoC  Image       1908         Shoe stalls in the mercado volador (thieves market), Mexico City, Mexi — Library of Congress, Prints and Pho [strong 4.0]
- 3. Eur  Image                    El palo volador - Biombo — Museum of America [strong 8.4]
- 4. DPLA Text        1935         Volador Indian Dance Team — Manuscripts and Archives Division.  [strong 5.9]
+ 3. DPLA Text        1935         Volador Indian Dance Team — Manuscripts and Archives Division.  [strong 5.9]
+ 4. Eur  Image                    El palo volador - Biombo — Museum of America [strong 8.4]
  5. Eur  Image       1934–1935    arbete, män, volador [?], fotografi, photograph — Museum of Ethnography [strong 8.4]
  6. DPLA Text        1935         Dance of the Volador — Manuscripts and Archives Division.  [strong 5.9]
  7. Eur  Image       1934–1935    volador, man, kvinna, åskådare, fotografi, photograph — Museum of Ethnography [strong 8.4]
  8. DPLA Text        1959-08-01/1 Volador (SS-490) - August 1959 (+45) — National Archives at College Park - [strong 5.9]
  9. Eur  Image       1934–1935    män, volador [?], arbete, fotografi, photograph — Museum of Ethnography [strong 8.3]
 10. DPLA Image       1993         Volador — UC Santa Barbara, Library, Departme [strong 5.5]
-11. Eur  Image       1934–1935    hus, volador [?], stolpe, män, fotografi, photograph — Museum of Ethnography [strong 8.3]
-12. DPLA Film/Video  1969-05-22   KNTV News Reels May 22, 1969 — History San Jose Research Library [strong 0.5]
-13. Eur  Image                    stolpe, flygare, flygning, volador, fotografi, photograph — Museum of Ethnography [strong 8.3]
-14. Eur  Image                    folksamling, flygare, män, stolpe, volador, fotografi, photograph (+1) — Museum of Ethnography [strong 8.2]
-15. Eur  Image       1934–1935    klättrare, stolpe, volador, klättring, män, fotografi, photograph — Museum of Ethnography [strong 8.2]
+11. Eur  Text                     El Volador : revista general — Autonomous University of Barcelona [strong 5.9]
+12. Eur  Image       1934–1935    hus, volador [?], stolpe, män, fotografi, photograph — Museum of Ethnography [strong 8.3]
+13. DPLA Film/Video  1969-05-22   KNTV News Reels May 22, 1969 — History San Jose Research Library [strong 0.5]
+14. Eur  Image                    stolpe, flygare, flygning, volador, fotografi, photograph — Museum of Ethnography [strong 8.3]
+15. Eur  Image                    folksamling, flygare, män, stolpe, volador, fotografi, photograph (+1) — Museum of Ethnography [strong 8.2]
 
-=== "mexican revolution"  (1.0s)
+=== "mexican revolution"  (35.8s)
 Goal: Period (1910-1920) photos, newspapers, documents ahead of modern books
-Top 15 by archive: {"DPLA":5,"Library of Congress":5,"Europeana":5} | total cards: 119
+Top 15 by archive: {"DPLA":7,"Library of Congress":4,"Europeana":4} | total cards: 119
 Core period worked out by the site: 1911-1915
  1. DPLA Image       [1910..1920] [Mexican Revolution Refugees] (+3) — El Paso Public Library [strong 12.1]
  2. LoC  Image       1912         U.S. Army activities near the Mexican border during the Mexican Revolu — Library of Congress, Prints and Pho [strong 7.8]
- 3. Eur  Image       1913-02-09–1 revolution, interiör, fotografi, photograph — Museum of Ethnography [strong 5.4]
- 4. DPLA Image       [1910..1920] [Mexican Revolution Life] — El Paso Public Library [strong 12.1]
- 5. LoC  Image       1910         News photos of the Mexican Revolution, 1910-1915 — Library of Congress, Prints and Pho [strong 7.8]
- 6. Eur  Image       1913-02-09–1 maskingevär, soldater, revolution, fotografi, photograph — Museum of Ethnography [strong 5.1]
- 7. DPLA Image                    [Mexican Revolution Field Artillery] (+1) — El Paso Public Library [strong 11.9]
- 8. LoC  Film/Video  2016         The Mexican Revolution & the United States — Library of Congress, Hispanic Divis [strong 7.3]
- 9. Eur  Image       1913-02-09–1 interiör, hotell, revolution, fotografi, photograph — Museum of Ethnography [strong 5.1]
-10. LoC  Image       1910         [Mexican revolution] (+5) — Library of Congress, Prints and Pho [strong 6.9]
-11. DPLA Image       [1910..1920] Men of the Mexican Revolution — El Paso Public Library [strong 11.8]
-12. Eur  Image       1913-02-09–1 soldater, revolution, kanoner, fotografi, photograph — Museum of Ethnography [strong 4.9]
-13. DPLA Image       1917         [Children of the Mexican Revolution] — El Paso Public Library [strong 11.8]
-14. LoC  Image       1911         "American Legion of Honor" - Mexican Revolution — Library of Congress, Prints and Pho [strong 6.8]
-15. Eur  Image       1913-02-09–1 revolution, interiör, hotell, fotografi, photograph — Museum of Ethnography [strong 4.9]
+ 3. DPLA Text                     [Pedro J. Gonzalez, Mexican Revolution experiences] — UNT Libraries Special Collections [strong 7.8]
+ 4. Eur  Image       1913-02-09–1 revolution, interiör, fotografi, photograph — Museum of Ethnography [strong 5.4]
+ 5. DPLA Image       [1910..1920] [Mexican Revolution Life] — El Paso Public Library [strong 12.1]
+ 6. DPLA Text        [c1902]      Robert Gordon : a story of the Mexican revolution — Penn State University [strong 5.1]
+ 7. LoC  Image       1910         News photos of the Mexican Revolution, 1910-1915 — Library of Congress, Prints and Pho [strong 7.8]
+ 8. Eur  Image       1913-02-09–1 maskingevär, soldater, revolution, fotografi, photograph — Museum of Ethnography [strong 5.1]
+ 9. DPLA Image                    [Mexican Revolution Field Artillery] (+1) — El Paso Public Library [strong 11.9]
+10. LoC  Film/Video  2016         The Mexican Revolution & the United States — Library of Congress, Hispanic Divis [strong 7.3]
+11. Eur  Image       1913-02-09–1 interiör, hotell, revolution, fotografi, photograph — Museum of Ethnography [strong 5.1]
+12. DPLA Image       [1910..1920] Men of the Mexican Revolution — El Paso Public Library [strong 11.8]
+13. LoC  Image       1910         [Mexican revolution] (+5) — Library of Congress, Prints and Pho [strong 6.9]
+14. Eur  Image       1913-02-09–1 soldater, revolution, kanoner, fotografi, photograph — Museum of Ethnography [strong 4.9]
+15. DPLA Image       1917         [Children of the Mexican Revolution] — El Paso Public Library [strong 11.8]

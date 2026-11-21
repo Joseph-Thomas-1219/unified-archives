@@ -49,6 +49,15 @@ const FAIR_SHARE = 2;
 // slot, so a poor match (a 2018 French text for "gold rush letters") isn't
 // pushed up just to fill it.
 const FAIR_SHARE_MIN_SCORE = 2;
+// A mix of formats near the top: within the first VARIETY_TOP cards, no more
+// than two of the same kind in a row while a good match of another kind is
+// waiting. Archives hold far more photos than documents, so without this the
+// top 20 for "mexican revolution" was all images, and the first strong text
+// match sat at #28. "Good" = a strong match scoring at least VARIETY_MIN_SCORE
+// and not dated far outside the period, so a weak, off-topic or much later
+// document isn't pulled up just for variety.
+const VARIETY_TOP = 20;
+const VARIETY_MIN_SCORE = 4;
 
 // Common words that carry no topic. English, Spanish and a few French/German.
 const SKIP_WORDS = new Set([
@@ -213,7 +222,10 @@ function applyPeriod(items, range) {
     if (!itemYears) continue; // undated: no penalty
     const before = itemYears.end < core.start - PERIOD_MARGIN_YEARS;
     const after = itemYears.start > core.end + PERIOD_MARGIN_YEARS;
-    if (before || after) item.score += WEIGHTS.outsidePeriod;
+    if (before || after) {
+      item.score += WEIGHTS.outsidePeriod;
+      item.outsidePeriod = true; // never pulled up for variety (see mixFormats)
+    }
     if (after && SECONDARY_IF_LATER.has(item.type)) item.score += WEIGHTS.laterSecondary;
   }
   return core;
@@ -241,7 +253,30 @@ function mergeFairly(lists, takeTurns) {
     rounds[1].push(other.filter((item) => !promoted.includes(item)));
     rounds[2].push(weak);
   }
-  return limitPerInstitution(rounds.flatMap((round) => takeTurns(round)));
+  return limitPerInstitution(mixFormats(rounds.flatMap((round) => takeTurns(round))));
+}
+
+// See VARIETY_TOP above. Walks down the list; when the last two cards are the
+// same kind, it brings up the next good card of a different kind instead.
+function mixFormats(list) {
+  const kind = (item) => item.type || "Other";
+  // Not pulled up: weak matches, and anything dated far outside the topic's
+  // period (a 2016 lecture or 2022 handouts for "mexican revolution").
+  const isGood = (item) => item.tier === "strong" && item.score >= VARIETY_MIN_SCORE && !item.outsidePeriod;
+  const pending = [...list];
+  const result = [];
+  while (pending.length) {
+    const lastTwo = result.slice(-2).map(kind);
+    if (result.length < VARIETY_TOP && lastTwo.length === 2 && lastTwo[0] === lastTwo[1]) {
+      const different = pending.findIndex((item) => kind(item) !== lastTwo[0] && isGood(item));
+      if (different > 0) {
+        result.push(pending.splice(different, 1)[0]);
+        continue;
+      }
+    }
+    result.push(pending.shift());
+  }
+  return result;
 }
 
 // Variety at the top: if one institution already has 3 of the top 10, its
