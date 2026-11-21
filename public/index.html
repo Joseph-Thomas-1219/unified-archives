@@ -58,6 +58,63 @@
     .result h2 a { color: var(--accent); }
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
+
+    /* ---------- Overview panel: counts that double as filters ---------- */
+    .overview {
+      margin: 0 0 16px; padding: 12px 16px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+      font-family: system-ui, sans-serif;
+    }
+    .overview summary { cursor: pointer; font-weight: 600; color: var(--text); padding: 4px 0; }
+    .overview .hint { margin: 4px 0 12px; font-size: 0.85rem; color: var(--muted); }
+    .facet { margin-bottom: 14px; }
+    .facet h3 {
+      margin: 0 0 6px; font-size: 0.75rem; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    button.chip {
+      padding: 4px 10px; font: 0.9rem/1.3 system-ui, sans-serif;
+      color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    }
+    button.chip .count { margin-left: 4px; color: var(--muted); }
+    button.chip[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+    button.chip[aria-pressed="true"] .count { color: #f3e9e1; }
+    button.clear {
+      padding: 0; background: none; color: var(--accent); text-decoration: underline;
+      font: 0.9rem system-ui, sans-serif;
+    }
+
+    /* Decade chart: one bar per decade, bars grow up from one baseline. */
+    .decade-caption { margin: 0 0 6px; font-size: 0.85rem; color: var(--muted); }
+    .decade-chart { position: relative; }
+    .decade-bars {
+      display: flex; align-items: stretch; gap: 2px; height: 96px;
+      border-bottom: 1px solid var(--border); /* the baseline: a hairline */
+    }
+    button.decade {
+      flex: 1 1 0; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0;
+      background: transparent; display: flex; align-items: flex-end; justify-content: center;
+    }
+    .decade .fill {
+      width: 100%; max-width: 24px;           /* bars never thicker than 24px */
+      border-radius: 4px 4px 0 0;             /* rounded top, square at the baseline */
+      background: var(--accent);
+    }
+    .decade.empty .fill { background: transparent; }
+    .decade-chart.has-selection .decade .fill { background: #d9bfae; } /* unselected, faded */
+    .decade-chart.has-selection .decade[aria-pressed="true"] .fill { background: var(--accent); }
+    button.decade:hover .fill, button.decade:focus-visible .fill { filter: brightness(1.25); }
+    button.decade:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .decade-axis { display: flex; gap: 2px; margin-top: 4px; font-size: 0.75rem; color: var(--muted); }
+    .decade-axis span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
+    .decade-tip {
+      position: absolute; bottom: 104px; transform: translateX(-50%); pointer-events: none;
+      padding: 4px 8px; background: var(--text); color: #fff; border-radius: 4px;
+      font-size: 0.8rem; white-space: nowrap;
+    }
+    .decade-tip strong { font-size: 0.9rem; }
+    .decade-tip .label { color: #ccc; margin-left: 4px; }
   </style>
 </head>
 <body>
@@ -75,6 +132,11 @@
     </form>
 
     <p id="status"></p>
+    <details class="overview" id="overview" hidden>
+      <summary>Narrow these results</summary>
+      <p class="hint" id="overview-hint"></p>
+      <div id="facets"></div>
+    </details>
     <div id="results"></div>
 
     <footer>
@@ -93,6 +155,13 @@
     const form = document.getElementById("search-form");
     const statusLine = document.getElementById("status");
     const resultsBox = document.getElementById("results");
+    const overview = document.getElementById("overview");
+
+    // The latest search's results and the status text that goes with them.
+    // Filtering only hides and shows these; it never searches again.
+    let allResults = [];
+    let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped: 1,889 matches in DPLA, ..."
+    let noteText = "";
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault(); // stop the page from reloading
@@ -103,6 +172,9 @@
 
       statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
       resultsBox.innerHTML = "";
+      overview.hidden = true;
+      allResults = [];
+      clearFilters();
 
       // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
       const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
@@ -121,19 +193,241 @@
           .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${inSentence(source)}`)
           .join(", ");
         const notes = [...data.notes, ...data.problems];
-        const noteText = notes.length ? " Note: " + notes.join(" ") : "";
+        noteText = notes.length ? " Note: " + notes.join(" ") : "";
 
         if (data.results.length === 0) {
           statusLine.textContent = `No results found${rangeText}.` + noteText;
           return;
         }
-        statusLine.textContent =
-          `Showing ${data.results.length} results${rangeText}, with similar items grouped: ${countText}.` + noteText;
-        data.results.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
+        allResults = data.results;
+        summaryText = `${rangeText}, with similar items grouped: ${countText}.`;
+        // Open the panel on wide screens; on phones it starts folded so results come first.
+        overview.open = window.innerWidth >= 600;
+        overview.hidden = false;
+        showResults();
       } catch (err) {
         statusLine.textContent = "Error: " + err.message;
       }
     });
+
+    // ---------- Filters (the overview panel) ----------
+    // Each group (type, decade, archive, language) holds the values clicked.
+    // Within a group, any clicked value matches ("Text" OR "Manuscript");
+    // across groups, all must match ("Text" AND "1910s").
+    const filters = { type: new Set(), decade: new Set(), source: new Set(), language: new Set() };
+    const NO_DATE = "No date";
+    const NOT_STATED = "Not stated";
+
+    function clearFilters() {
+      Object.values(filters).forEach((set) => set.clear());
+    }
+    const anyFilter = () => Object.values(filters).some((set) => set.size > 0);
+
+    const typeOf = (item) => item.type || "Unlabeled";
+    const languagesOf = (item) => (item.languages && item.languages.length ? item.languages : [NOT_STATED]);
+
+    // The decades a result's dates touch: "1910-1925" -> 1910s, 1920s.
+    // A long span (a collection dated 1848-1957) counts in each decade it covers,
+    // like the date filter's overlap rule.
+    function decadesOf(item) {
+      if (!item.years) return [];
+      const list = [];
+      for (let d = Math.floor(item.years.start / 10) * 10; d <= item.years.end; d += 10) list.push(d);
+      return list;
+    }
+
+    function matches(item, skipGroup) {
+      const check = (group, values) =>
+        group === skipGroup || filters[group].size === 0 || values.some((v) => filters[group].has(String(v)));
+      return (
+        check("type", [typeOf(item)]) &&
+        check("source", [item.source]) &&
+        check("language", languagesOf(item)) &&
+        check("decade", decadesOf(item).length ? decadesOf(item) : [NO_DATE])
+      );
+    }
+
+    function toggle(group, value) {
+      const set = filters[group];
+      set.has(value) ? set.delete(value) : set.add(value);
+      showResults();
+    }
+
+    // Show the results that match the filters, and redraw the panel.
+    function showResults() {
+      const shown = allResults.filter((item) => matches(item));
+      resultsBox.innerHTML = "";
+      shown.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
+      statusLine.textContent = anyFilter()
+        ? `Showing ${shown.length} of ${allResults.length} results${summaryText}` + noteText
+        : `Showing ${allResults.length} results${summaryText}` + noteText;
+      drawOverview();
+    }
+
+    // Counts in each group reflect the OTHER groups' filters, so after
+    // choosing "Text" the decade chart shows when the texts come from.
+    function countBy(group, keysOf) {
+      const counts = new Map();
+      for (const item of allResults) {
+        if (!matches(item, group)) continue;
+        for (const key of keysOf(item)) counts.set(String(key), (counts.get(String(key)) || 0) + 1);
+      }
+      return counts;
+    }
+
+    function drawOverview() {
+      const facets = document.getElementById("facets");
+      facets.innerHTML = "";
+      document.getElementById("overview-hint").textContent =
+        "Click any item to show only those results; click again to undo. Similar items grouped into one card count once.";
+
+      const byCount = (counts) => [...counts.entries()].sort((a, b) => b[1] - a[1]);
+      facets.appendChild(chipGroup("Type of material", "type", byCount(countBy("type", (i) => [typeOf(i)]))));
+      facets.appendChild(decadeGroup());
+      const sourceOrder = ["DPLA", "Library of Congress", "Europeana"];
+      const sources = [...countBy("source", (i) => [i.source]).entries()]
+        .sort((a, b) => sourceOrder.indexOf(a[0]) - sourceOrder.indexOf(b[0]));
+      facets.appendChild(chipGroup("Archive", "source", sources));
+      // "Not stated" goes last; it's the most common for photos.
+      const languages = byCount(countBy("language", languagesOf)).sort(
+        (a, b) => (a[0] === NOT_STATED) - (b[0] === NOT_STATED)
+      );
+      facets.appendChild(chipGroup("Language", "language", languages));
+
+      if (anyFilter()) {
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "clear";
+        clear.textContent = "Clear all filters";
+        clear.addEventListener("click", () => { clearFilters(); showResults(); });
+        facets.appendChild(clear);
+      }
+    }
+
+    function facetBox(title) {
+      const box = document.createElement("div");
+      box.className = "facet";
+      const h = document.createElement("h3");
+      h.textContent = title;
+      box.appendChild(h);
+      return box;
+    }
+
+    // A row of clickable chips like "Text 22".
+    function chipGroup(title, group, entries) {
+      const box = facetBox(title);
+      const row = document.createElement("div");
+      row.className = "chips";
+      for (const [value, count] of entries) row.appendChild(chip(group, value, count));
+      box.appendChild(row);
+      return box;
+    }
+
+    function chip(group, value, count) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.setAttribute("aria-pressed", filters[group].has(value) ? "true" : "false");
+      b.append(value);
+      const c = document.createElement("span");
+      c.className = "count";
+      c.textContent = count.toLocaleString();
+      b.appendChild(c);
+      b.addEventListener("click", () => toggle(group, value));
+      return b;
+    }
+
+    // The decade chart: one bar per decade from the earliest to the latest,
+    // including empty decades so gaps in the record are visible.
+    function decadeGroup() {
+      const box = facetBox("Decade");
+      const counts = countBy("decade", (i) => (decadesOf(i).length ? decadesOf(i) : [NO_DATE]));
+      const undated = counts.get(NO_DATE) || 0;
+      counts.delete(NO_DATE);
+      const decades = [...counts.keys()].map(Number);
+
+      if (decades.length) {
+        const first = Math.min(...decades);
+        const last = Math.max(...decades);
+        const max = Math.max(...counts.values());
+        // Name every decade tied for the most, e.g. "1920s, 1930s and 2010s (4 each)".
+        const peaks = [...counts.entries()].filter(([, n]) => n === max).map(([d]) => `${d}s`).sort();
+        const peakText = peaks.length === 1
+          ? `${peaks[0]} (${max})`
+          : peaks.length <= 3
+            ? `${peaks.slice(0, -1).join(", ")} and ${peaks[peaks.length - 1]} (${max} each)`
+            : `${peaks.length} decades tied (${max} each)`;
+
+        const caption = document.createElement("p");
+        caption.className = "decade-caption";
+        caption.textContent = `Results by decade, ${first}s–${last}s. Most: ${peakText}.`;
+        box.appendChild(caption);
+
+        const chart = document.createElement("div");
+        chart.className = "decade-chart" + (filters.decade.size ? " has-selection" : "");
+        const bars = document.createElement("div");
+        bars.className = "decade-bars";
+        const axis = document.createElement("div");
+        axis.className = "decade-axis";
+        const tip = document.createElement("div");
+        tip.className = "decade-tip";
+        tip.hidden = true;
+
+        const all = [];
+        for (let d = first; d <= last; d += 10) all.push(d);
+        const labelEvery = Math.ceil(all.length / 6); // at most about 6 labels, so they never collide
+
+        all.forEach((d, i) => {
+          const n = counts.get(String(d)) || 0;
+          const bar = document.createElement("button");
+          bar.type = "button";
+          bar.className = "decade" + (n === 0 ? " empty" : "");
+          bar.setAttribute("aria-pressed", filters.decade.has(String(d)) ? "true" : "false");
+          bar.setAttribute("aria-label", `${d}s: ${n} result${n === 1 ? "" : "s"}`);
+          const fill = document.createElement("span");
+          fill.className = "fill";
+          fill.style.height = n ? `${Math.max(3, (n / max) * 100)}%` : "0";
+          bar.appendChild(fill);
+          if (n) bar.addEventListener("click", () => toggle("decade", String(d)));
+          else bar.disabled = true;
+
+          // Hover / keyboard focus: show the count and decade above the bar.
+          const showTip = () => {
+            tip.textContent = "";
+            const strong = document.createElement("strong");
+            strong.textContent = n.toLocaleString();
+            const label = document.createElement("span");
+            label.className = "label";
+            label.textContent = `${d}s`;
+            tip.append(strong, label);
+            tip.style.left = `${bar.offsetLeft + bar.offsetWidth / 2}px`;
+            tip.hidden = false;
+          };
+          bar.addEventListener("pointerenter", showTip);
+          bar.addEventListener("focus", showTip);
+          bar.addEventListener("pointerleave", () => (tip.hidden = true));
+          bar.addEventListener("blur", () => (tip.hidden = true));
+          bars.appendChild(bar);
+
+          const tick = document.createElement("span");
+          tick.textContent = i % labelEvery === 0 || i === all.length - 1 ? `${d}s` : "";
+          axis.appendChild(tick);
+        });
+
+        chart.append(bars, axis, tip);
+        box.appendChild(chart);
+      }
+
+      // Undated results get a chip of their own, so they can be found too.
+      if (undated) {
+        const row = document.createElement("div");
+        row.className = "chips";
+        row.style.marginTop = "8px";
+        row.appendChild(chip("decade", NO_DATE, undated));
+        box.appendChild(row);
+      }
+      return box;
+    }
 
     // Build one result card. Using textContent (not innerHTML) means
     // odd characters in archive data can't break the page.

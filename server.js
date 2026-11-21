@@ -46,6 +46,27 @@ function textList(value) {
     .filter((v) => typeof v === "string" && v.trim());
 }
 
+// Languages arrive as names ("Spanish", DPLA), lowercase names ("spanish", the
+// Library of Congress) or codes ("es", Europeana). This turns them all into
+// names. "zxx" and "und" mean no language / unknown, so they're dropped.
+const LANGUAGE_CODES = {
+  en: "English", es: "Spanish", fr: "French", de: "German", it: "Italian", nl: "Dutch",
+  pt: "Portuguese", sv: "Swedish", da: "Danish", no: "Norwegian", fi: "Finnish", pl: "Polish",
+  cs: "Czech", hu: "Hungarian", el: "Greek", ru: "Russian", he: "Hebrew", la: "Latin",
+  ca: "Catalan", eu: "Basque", gl: "Galician", ga: "Irish", cy: "Welsh", mul: "Multiple languages",
+};
+// Ways archives say "no language" (photos, objects) or "unknown"; dropped,
+// so those results show as "Not stated" on the page.
+const NO_LANGUAGE = new Set(["zxx", "und", "undetermined", "no linguistic content", "not applicable"]);
+function languageNames(value) {
+  const names = textList(value)
+    .flatMap((v) => v.split(/[;,]/)) // "English ; Spanish" -> two languages
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v && !NO_LANGUAGE.has(v))
+    .map((v) => LANGUAGE_CODES[v] || titleCase(v));
+  return [...new Set(names)];
+}
+
 // Only allow normal web links (protects the page from odd or harmful links).
 function safeLink(url) {
   const u = first(url);
@@ -158,6 +179,7 @@ function cleanDplaItem(doc) {
     description: textList(src.description).join(" "),
     formats: textList(src.format),
     creator: textList(src.creator).join("; "),
+    languages: languageNames(src.language),
   };
 }
 
@@ -243,6 +265,7 @@ const DPLA_FIELDS = [
   // for ranking:
   // (DPLA only accepts subject headings as "sourceResource.subject.name")
   "sourceResource.subject.name", "sourceResource.description", "sourceResource.format", "sourceResource.creator",
+  "sourceResource.language.name",
 ].join(",");
 
 async function searchDplaByDate(query, range) {
@@ -374,6 +397,7 @@ function cleanLocItem(r) {
     description: textList(r.description).join(" "),
     formats: [...textList(r.original_format), ...textList(r.partof)],
     creator: textList(r.contributor).join("; "),
+    languages: languageNames(r.language),
   };
 }
 
@@ -471,6 +495,9 @@ function cleanEuropeanaItem(item) {
     description: textList(item.dcDescription).join(" "),
     formats: [],
     creator: textList(item.dcCreator).join("; "),
+    // Europeana's language is often the language of the catalog record
+    // (e.g. Swedish for a Swedish museum's photo), not of the item itself.
+    languages: languageNames(item.language),
   };
 }
 
@@ -678,6 +705,7 @@ async function searchAll(query, range) {
   const results = relevance.mergeFairly(lists, takeTurns).map((item) => ({
     ...item,
     score: Math.round(item.score * 10) / 10, // shown only by the test script
+    years: yearRange(item.date), // { start, end } or null; the page uses it for the decade chart
   }));
   return { results, counts, problems, notes, period };
 }

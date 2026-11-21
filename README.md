@@ -17,8 +17,10 @@ Early development. Working now:
 - One search across DPLA, the Library of Congress and Europeana, merged into a single list
 - A mix of material types (text, audio, film, images), with near-duplicates grouped
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
+- Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`; compare with `node tests/relevance-check.js after`).
+- An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
 
-Next: a filter for type of material, and links to archives that have no search API.
+Next: richer result cards (creator, description, collection, place), then citations and a saved list you can export to Zotero.
 
 ## Running it on your own computer
 
