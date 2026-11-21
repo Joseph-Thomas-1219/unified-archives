@@ -78,13 +78,18 @@
     <div id="results"></div>
 
     <footer>
-      Results from the <a href="https://dp.la">Digital Public Library of America</a>
-      and the <a href="https://www.loc.gov">Library of Congress</a>.
+      Results from the <a href="https://dp.la">Digital Public Library of America</a>,
+      the <a href="https://www.loc.gov">Library of Congress</a>,
+      and <a href="https://www.europeana.eu">Europeana</a>.
       This site does not host any documents; each record belongs to the institution listed.
     </footer>
   </main>
 
   <script>
+    // How each archive's name reads in a sentence, and its website's short name.
+    const inSentence = (source) => (source === "Library of Congress" ? "the Library of Congress" : source);
+    const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana" };
+
     const form = document.getElementById("search-form");
     const statusLine = document.getElementById("status");
     const resultsBox = document.getElementById("results");
@@ -113,7 +118,7 @@
 
         // e.g. "192 matches in DPLA, 841 in the Library of Congress"
         const countText = Object.entries(data.counts)
-          .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${source === "DPLA" ? "DPLA" : "the " + source}`)
+          .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${inSentence(source)}`)
           .join(", ");
         const notes = [...data.notes, ...data.problems];
         const noteText = notes.length ? " Note: " + notes.join(" ") : "";
@@ -202,7 +207,7 @@
         a.href = item.similarLink;
         a.target = "_blank";
         a.rel = "noopener";
-        a.textContent = `search this title on ${item.source === "DPLA" ? "DPLA" : "loc.gov"}`;
+        a.textContent = `search this title on ${SITE_NAMES[item.source] || item.source}`;
         p.appendChild(a);
         text.appendChild(p);
       }

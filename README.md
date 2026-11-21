@@ -8,20 +8,20 @@ The site does not host or copy any documents. It sends each search to the archiv
 
 - **Digital Public Library of America (DPLA)**: working
 - **Library of Congress**: working
-- **Europeana**: planned
+- **Europeana**: working
 
 ## Status
 
 Early development. Working now:
 
-- One search across DPLA and the Library of Congress, merged into a single list
+- One search across DPLA, the Library of Congress and Europeana, merged into a single list
 - A mix of material types (text, audio, film, images), with near-duplicates grouped
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
 
-Next: a filter for type of material, then Europeana.
+Next: a filter for type of material, and links to archives that have no search API.
 
 ## Running it on your own computer
 
 1. Install [Node.js](https://nodejs.org) (LTS version).
-2. Create a file named `.env` with your DPLA key: `DPLA_API_KEY=your-key-here`
+2. Create a file named `.env` with your keys, one per line: `DPLA_API_KEY=your-key-here` and `EUROPEANA_API_KEY=your-key-here` (Europeana is optional; without it the site searches the other two).
 3. In this folder, run `npm start`, then open http://localhost:3000

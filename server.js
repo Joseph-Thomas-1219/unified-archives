@@ -2,10 +2,10 @@
 //
 // What it does:
 //   1. Shows the search page (public/index.html) when you visit http://localhost:3000
-//   2. When the page asks for /api/search?q=something, it searches DPLA and the
-//      Library of Congress at the same time, tidies up both answers, and merges
-//      them into one list.
-// The DPLA key stays here on the server; the web page never sees it.
+//   2. When the page asks for /api/search?q=something, it searches DPLA, the
+//      Library of Congress and Europeana at the same time, tidies up their
+//      answers, and merges them into one list.
+// The DPLA and Europeana keys stay here on the server; the web page never sees them.
 
 const http = require("http");
 const fs = require("fs");
@@ -426,13 +426,150 @@ function reorderByWordsMatched(records, query) {
   return scored.map((s) => s.r);
 }
 
+// ---------- Europeana ----------
+// Europeana gathers records from thousands of European libraries, archives
+// and museums. Like DPLA, it needs a key (EUROPEANA_API_KEY in .env), which
+// we send in a header so it never appears in a link.
+
+const EUROPEANA_KEY = process.env.EUROPEANA_API_KEY;
+const EUROPEANA_PAGE_SIZE = 100; // the most Europeana allows per request
+const EUROPEANA_DOWNLOAD_PAGES = 5; // with a date range: up to 500 matches checked
+
+const EUROPEANA_TYPES = {
+  "TEXT": "Text",
+  "IMAGE": "Image",
+  "SOUND": "Audio",
+  "VIDEO": "Film/Video",
+  "3D": "Object",
+};
+
+// Europeana's "year" is missing on many records, but they often carry a
+// date span instead, like "1913-02-09/1913-02-19". Use whichever has a year.
+function europeanaDate(item) {
+  const year = first(item.year);
+  if (year) return String(year);
+  const labels = (item.edmTimespanLabel || []).map((l) => (typeof l === "string" ? l : l && l.def));
+  const label = labels.find((l) => typeof l === "string" && yearRange(l));
+  if (!label) return null;
+  const [start, end] = label.split("/");
+  return end && end !== start ? `${start}–${end}` : start; // "1911-08-06/1911-08-06" -> "1911-08-06"
+}
+
+// Europeana's own page for an item. Its links come with tracking codes that
+// include our key, so we keep only the plain address.
+function europeanaPage(guid) {
+  const link = safeLink(guid);
+  return link ? link.split("?")[0] : null;
+}
+
+function cleanEuropeanaItem(item) {
+  const rights = first(item.rights) || null;
+  return {
+    title: first(item.title) || "Untitled",
+    date: europeanaDate(item),
+    type: EUROPEANA_TYPES[item.type] || null,
+    institution: first(item.dataProvider) || first(item.provider) || null,
+    thumbnail: safeLink(item.edmPreview),
+    rights: rights,
+    rightsIsLink: Boolean(safeLink(rights)),
+    // Link to the holding institution's own page; Europeana's page if there isn't one.
+    link: safeLink(item.edmIsShownAt) || europeanaPage(item.guid),
+    source: "Europeana",
+  };
+}
+
+async function europeanaRequest(params) {
+  const url = new URL("https://api.europeana.eu/record/v2/search.json");
+  for (const [name, value] of Object.entries(params)) {
+    if (value != null) url.searchParams.set(name, value);
+  }
+  const response = await fetch(url, {
+    headers: { "X-Api-Key": EUROPEANA_KEY },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
+  }
+  if (!response.ok) {
+    console.error(`Europeana answered with status ${response.status}`);
+    throw new Error("Europeana couldn't complete this search just now. Try again in a minute to include its results.");
+  }
+  return response.json();
+}
+
+async function searchEuropeana(query, range) {
+  if (range.from || range.to) return searchEuropeanaByDate(query, range);
+  const data = await europeanaRequest({ query, rows: RESULTS_PER_SOURCE, profile: "standard" });
+  return {
+    total: data.totalResults || 0,
+    results: (data.items || []).map(cleanEuropeanaItem),
+  };
+}
+
+// With a date range: Europeana's own year filter misses records that have no
+// "year" (44 of the top 100 for "mexican revolution"), so, as with DPLA, we
+// download up to 500 matches and read each date ourselves.
+async function searchEuropeanaByDate(query, range) {
+  // Europeana counts results from 1, so pages start at 1, 101, 201, ...
+  const page = (n) => europeanaRequest({ query, rows: EUROPEANA_PAGE_SIZE, start: 1 + (n - 1) * EUROPEANA_PAGE_SIZE, profile: "standard" });
+
+  const firstPage = await page(1);
+  const totalMatches = firstPage.totalResults || 0;
+  const pageCount = Math.min(EUROPEANA_DOWNLOAD_PAGES, Math.ceil(totalMatches / EUROPEANA_PAGE_SIZE));
+  const otherPages = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
+  );
+  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.items || []);
+
+  // Too many matches to check them all: also add Europeana's own year filter,
+  // which reaches further for records that do have a year.
+  const notes = [];
+  let fromEuropeanaFilter = [];
+  if (downloaded.length < totalMatches) {
+    const filtered = await europeanaRequest({
+      query,
+      rows: EUROPEANA_PAGE_SIZE,
+      profile: "standard",
+      qf: `YEAR:[${range.from || "*"} TO ${range.to || "*"}]`,
+    });
+    fromEuropeanaFilter = filtered.items || [];
+    notes.push(
+      `Europeana has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
+        `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
+    );
+  }
+
+  const seen = new Set();
+  const inRange = [];
+  let undated = 0;
+  for (const raw of [...downloaded, ...fromEuropeanaFilter]) {
+    if (seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    const item = cleanEuropeanaItem(raw);
+    const verdict = fitsRange(item.date, range);
+    if (verdict === null) undated += 1;
+    else if (verdict) inRange.push(item);
+  }
+
+  return { total: inRange.length, results: inRange.slice(0, RESULTS_PER_SOURCE), undated, notes };
+}
+
 // ---------- Searching everything and merging ----------
 
 // siteSearch: the archive's own search page, used for "see all similar items" links.
+// inSentence: how the name reads mid-sentence ("Results from the Library of Congress ...").
 const SOURCES = [
-  { name: "DPLA", search: searchDpla, siteSearch: "https://dp.la/search?q=" },
-  { name: "Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=" },
-];
+  { name: "DPLA", inSentence: "DPLA", search: searchDpla, siteSearch: "https://dp.la/search?q=" },
+  { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=" },
+  { name: "Europeana", inSentence: "Europeana", search: searchEuropeana, siteSearch: "https://www.europeana.eu/en/search?query=" },
+].filter((source) => {
+  // Europeana is optional: without a key, the site still works with the others.
+  if (source.name === "Europeana" && (!EUROPEANA_KEY || EUROPEANA_KEY.startsWith("paste-"))) {
+    console.warn("No Europeana key in .env, so Europeana is left out of searches.");
+    return false;
+  }
+  return true;
+});
 
 // Group near-duplicates: results from the same institution with the same
 // title (ignoring brackets, punctuation, capitals, numbers and month names)
@@ -483,7 +620,7 @@ async function searchOneSource(source, query, range) {
   return fresh;
 }
 
-// Take turns: DPLA #1, LoC #1, DPLA #2, LoC #2, ...
+// Take turns: DPLA #1, LoC #1, Europeana #1, DPLA #2, LoC #2, ...
 function takeTurns(lists) {
   const merged = [];
   const longest = Math.max(0, ...lists.map((list) => list.length));
@@ -514,7 +651,7 @@ async function searchAll(query, range) {
       lists.push(groupSimilar(answer.value.results, SOURCES[i], query));
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
-        ? `Results from ${name === "DPLA" ? "DPLA" : "the " + name} are still on their way, so this list doesn't include them yet. Try the search again in a minute.`
+        ? `Results from ${SOURCES[i].inSentence} are still on their way, so this list doesn't include them yet. Try the search again in a minute.`
         : answer.reason.message;
       console.error(`${name} search failed:`, reason);
       problems.push(reason);
