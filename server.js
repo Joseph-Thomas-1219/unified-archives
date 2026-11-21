@@ -10,6 +10,8 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { yearRange, fitsRange } = require("./dates"); // reading years from messy dates
+const relevance = require("./relevance"); // the order results are shown in
 
 const PORT = 3000;
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
@@ -30,6 +32,18 @@ function nameOf(value) {
   const v = first(value);
   if (!v) return null;
   return typeof v === "string" ? v : v.name || null;
+}
+
+// Subjects, descriptions and formats arrive as text, lists of text, or lists
+// like [{ name: "..." }] (DPLA) or [{ def: "..." }] (Europeana). This always
+// returns a plain list of text.
+function textList(value) {
+  if (value == null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list
+    .map((v) => (typeof v === "string" ? v : v && (v.name || v.def || v.title)))
+    .flat() // DPLA can answer { name: ["Oak Park", "Black Panther Party"] }
+    .filter((v) => typeof v === "string" && v.trim());
 }
 
 // Only allow normal web links (protects the page from odd or harmful links).
@@ -64,35 +78,6 @@ function titleCase(text) {
     .split(" ")
     .map((word, i) => (i > 0 && small.includes(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
     .join(" ");
-}
-
-// ---------- Reading years out of messy dates ----------
-// Archives write dates every which way. This pulls out the years and returns
-// the earliest and latest:
-//   "1969/06/16"     -> 1969 to 1969
-//   "ca. 1906-1920"  -> 1906 to 1920
-//   "1848–1957"      -> 1848 to 1957
-//   "1960s"          -> 1960 to 1969
-//   "Unknown", "nd"  -> null (no readable year)
-function yearRange(dateText) {
-  if (typeof dateText !== "string") return null;
-  const years = [];
-  for (const match of dateText.matchAll(/(?<!\d)(1\d{3}|20\d{2})(s)?(?!\d)/g)) {
-    const year = Number(match[1]);
-    years.push(year);
-    if (match[2] && year % 10 === 0) years.push(year + 9); // a decade like "1960s"
-  }
-  if (years.length === 0) return null;
-  return { start: Math.min(...years), end: Math.max(...years) };
-}
-
-// Does an item's date overlap the chosen range? true, false, or null if the
-// date has no readable year. Overlap means a collection dated 1900-1980 counts
-// for 1965-1975, since it may hold material from those years.
-function fitsRange(dateText, range) {
-  const years = yearRange(dateText);
-  if (!years) return null;
-  return (range.from == null || years.end >= range.from) && (range.to == null || years.start <= range.to);
 }
 
 // ---------- Type of material ----------
@@ -168,6 +153,11 @@ function cleanDplaItem(doc) {
     rightsIsLink: Boolean(safeLink(rights)),
     link: safeLink(doc.isShownAt),
     source: "DPLA",
+    // Used to rank results (relevance.js):
+    subjects: textList(src.subject),
+    description: textList(src.description).join(" "),
+    formats: textList(src.format),
+    creator: textList(src.creator).join("; "),
   };
 }
 
@@ -250,6 +240,9 @@ const DPLA_DOWNLOAD_PAGES = 4; // 4 x 500 = up to 2,000 matches checked
 const DPLA_FIELDS = [
   "id", "isShownAt", "object", "rights", "dataProvider", "provider",
   "sourceResource.title", "sourceResource.date", "sourceResource.type", "sourceResource.rights",
+  // for ranking:
+  // (DPLA only accepts subject headings as "sourceResource.subject.name")
+  "sourceResource.subject.name", "sourceResource.description", "sourceResource.format", "sourceResource.creator",
 ].join(",");
 
 async function searchDplaByDate(query, range) {
@@ -376,6 +369,11 @@ function cleanLocItem(r) {
     rightsIsLink: Boolean(safeLink(rights)),
     link: safeLink(r.url) || safeLink(r.id),
     source: "Library of Congress",
+    // Used to rank results (relevance.js):
+    subjects: textList(r.subject),
+    description: textList(r.description).join(" "),
+    formats: [...textList(r.original_format), ...textList(r.partof)],
+    creator: textList(r.contributor).join("; "),
   };
 }
 
@@ -397,7 +395,7 @@ async function searchLoc(query, range) {
   }
 
   const data = await politeLocRequest(url);
-  let results = reorderByWordsMatched(data.results || [], query).map(cleanLocItem);
+  let results = (data.results || []).map(cleanLocItem);
 
   // Double-check with the same year reader DPLA uses, so both archives
   // follow one rule.
@@ -417,35 +415,6 @@ async function searchLoc(query, range) {
   };
 }
 
-// The Library matches ANY of your words, so "black panthers" also brings in
-// "Panther Lake, N.J." and "U.S. Ship Panther". We don't remove anything (a
-// newspaper page can match inside its text, which we can't see), but records
-// whose title, subjects or description contain MORE of your words move up.
-// Ties keep the Library's own order.
-
-const SKIP_WORDS = new Set(["the", "of", "and", "in", "a", "an", "to", "for", "el", "la", "los", "las", "de", "del", "y", "en"]);
-
-// Lowercase and remove accents, so "México" matches "mexico".
-function plain(text) {
-  return text.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-}
-
-// "panthers" -> "panther", so singular and plural both match.
-function searchWords(query) {
-  return [...new Set(plain(query).match(/[\p{L}\p{N}]+/gu) || [])]
-    .filter((w) => !SKIP_WORDS.has(w))
-    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w));
-}
-
-function reorderByWordsMatched(records, query) {
-  const words = searchWords(query);
-  const scored = records.map((r, position) => {
-    const text = plain([r.title, r.subject, r.description, r.contributor].flat().filter(Boolean).join(" "));
-    return { r, position, matched: words.filter((w) => text.includes(w)).length };
-  });
-  scored.sort((a, b) => b.matched - a.matched || a.position - b.position);
-  return scored.map((s) => s.r);
-}
 
 // ---------- Europeana ----------
 // Europeana gathers records from thousands of European libraries, archives
@@ -496,6 +465,12 @@ function cleanEuropeanaItem(item) {
     // Link to the holding institution's own page; Europeana's page if there isn't one.
     link: safeLink(item.edmIsShownAt) || europeanaPage(item.guid),
     source: "Europeana",
+    // Used to rank results (relevance.js). Europeana's subject labels are
+    // often in the holding institution's language (Swedish, German, ...).
+    subjects: textList(item.edmConceptLabel),
+    description: textList(item.dcDescription).join(" "),
+    formats: [],
+    creator: textList(item.dcCreator).join("; "),
   };
 }
 
@@ -660,15 +635,26 @@ async function searchAll(query, range) {
   const counts = {};
   const problems = [];
   const notes = [];
-  const lists = [];
+  const scoredLists = []; // one list per archive that answered
   let undated = 0;
+
+  // Score every result (see relevance.js). Copies are made, so the cached
+  // answers stay untouched.
+  const search = relevance.readSearch(query);
   answers.forEach((answer, i) => {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
       counts[name] = answer.value.total;
       undated += answer.value.undated || 0;
       notes.push(...(answer.value.notes || []));
-      lists.push(groupSimilar(answer.value.results, SOURCES[i], query));
+      const results = answer.value.results;
+      scoredLists.push({
+        source: SOURCES[i],
+        items: results.map((item, position) => ({
+          ...item,
+          ...relevance.scoreResult(item, search, position, results.length),
+        })),
+      });
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
         ? `Results from ${SOURCES[i].inSentence} are still on their way, so this list doesn't include them yet. Try the search again in a minute.`
@@ -681,7 +667,19 @@ async function searchAll(query, range) {
   if (undated > 0) {
     notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable date ${undated === 1 ? "was" : "were"} left out.`);
   }
-  return { results: takeTurns(lists), counts, problems, notes };
+
+  // Lower results dated far from the topic's core period (worked out across
+  // all archives together), then sort each archive's list by score.
+  const period = relevance.applyPeriod(scoredLists.flatMap((list) => list.items), range);
+  // Group near-duplicates AFTER sorting, so each group is led by its best card.
+  const lists = scoredLists.map((list) =>
+    groupSimilar(relevance.sortByScore(list.items), list.source, query)
+  );
+  const results = relevance.mergeFairly(lists, takeTurns).map((item) => ({
+    ...item,
+    score: Math.round(item.score * 10) / 10, // shown only by the test script
+  }));
+  return { results, counts, problems, notes, period };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
