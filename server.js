@@ -122,10 +122,45 @@ function cleanDplaItem(doc) {
   };
 }
 
+// DPLA ranks mostly by how closely the title matches, so a pile of photos
+// titled exactly like the search can fill the whole top 50. To get a real mix,
+// we also ask separately for the top few of each of these types.
+const DPLA_EXTRA_TYPES = [
+  { type: "text", count: 10 },
+  { type: "sound", count: 5 },
+  { type: "moving image", count: 5 },
+];
+
 async function searchDpla(query) {
+  const [main, ...extras] = await Promise.allSettled([
+    searchDplaOnce(query, null, RESULTS_PER_SOURCE),
+    ...DPLA_EXTRA_TYPES.map((t) => searchDplaOnce(query, t.type, t.count)),
+  ]);
+  if (main.status === "rejected") throw main.reason; // the main search must work
+  // If an extra search fails, just skip it.
+  const lists = [main.value.results, ...extras.filter((e) => e.status === "fulfilled").map((e) => e.value.results)];
+
+  // The same item can turn up in the main search and a type search; keep it once.
+  const seen = new Set();
+  const unique = lists.map((list) =>
+    list.filter((item) => {
+      const key = item.link || item.title;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+  );
+
+  // Take turns: main #1, text #1, sound #1, film #1, main #2, ...
+  return { total: main.value.total, results: takeTurns(unique) };
+}
+
+// One request to DPLA, optionally limited to one type of material.
+async function searchDplaOnce(query, type, count) {
   const url = new URL("https://api.dp.la/v2/items");
   url.searchParams.set("q", query);
-  url.searchParams.set("page_size", RESULTS_PER_SOURCE);
+  url.searchParams.set("page_size", count);
+  if (type) url.searchParams.set("sourceResource.type", type);
   url.searchParams.set("api_key", DPLA_KEY);
 
   const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -227,14 +262,28 @@ const SOURCES = [
 ];
 
 // Group near-duplicates: results from the same institution with the same
-// title (ignoring brackets, punctuation and capitals) become one card.
-// Example: 13 frames titled "[Image from LOOK - Job 70-5607 titled Black Panthers]"
-// show as one card with "+ 12 similar items".
-function groupSimilar(results, source) {
+// title (ignoring brackets, punctuation, capitals, numbers and month names)
+// become one card. Examples:
+//   13 frames titled "[Image from LOOK - Job 70-5607 titled Black Panthers]"
+//   44 monthly logs titled "Volador (SS-490) - July 1968", "... - June 1966", ...
+// each show as one card with "+ N similar items".
+const MONTHS =
+  /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b/g;
+
+function groupingTitle(title) {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ") // punctuation and brackets -> spaces
+    .replace(MONTHS, " ")
+    .replace(/\p{N}+/gu, " ") // numbers (dates, issue and frame numbers)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function groupSimilar(results, source, query) {
   const groups = new Map();
   for (const item of results) {
-    const title = item.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-    const key = `${title}|${item.institution}`;
+    const key = `${groupingTitle(item.title)}|${item.institution}`;
     if (groups.has(key)) {
       groups.get(key).similarCount += 1;
     } else {
@@ -242,7 +291,9 @@ function groupSimilar(results, source) {
       groups.set(key, {
         ...item,
         similarCount: 0,
-        similarLink: source.siteSearch + encodeURIComponent(`"${item.title.replace(/[\[\]"]/g, "")}"`),
+        // Search the archive for the user's words plus the title minus dates/numbers,
+        // so the link finds the whole group (e.g. the newspaper's matching issues).
+        similarLink: source.siteSearch + encodeURIComponent(`${query} ${groupingTitle(item.title)}`),
       });
     }
   }
@@ -282,7 +333,7 @@ async function searchAll(query) {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
       counts[name] = answer.value.total;
-      lists.push(groupSimilar(answer.value.results, SOURCES[i]));
+      lists.push(groupSimilar(answer.value.results, SOURCES[i], query));
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
         ? `${name} took too long to answer.`
