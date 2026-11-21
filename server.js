@@ -38,6 +38,25 @@ function safeLink(url) {
   return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
 }
 
+// Give up on a request after `ms` milliseconds, no matter what it's doing.
+// Why our own timer: Node's built-in AbortSignal.timeout() fired almost five
+// minutes late when loc.gov never answered (a 10-second limit gave up after
+// 292 seconds), which froze whole searches. This plain timer is on time.
+// `work` receives a signal that cancels the request when time runs out.
+function withTimeLimit(ms, work) {
+  const controller = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      const err = new Error("time limit reached");
+      err.name = "TimeoutError";
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([work(controller.signal), deadline]).finally(() => clearTimeout(timer));
+}
+
 // "prints and photographs division" -> "Prints and Photographs Division"
 function titleCase(text) {
   const small = ["and", "of", "the", "for", "in", "on"];
@@ -197,15 +216,17 @@ async function dplaRequest(params) {
   }
   url.searchParams.set("api_key", DPLA_KEY);
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (response.status === 401 || response.status === 403) {
-    throw new Error("DPLA rejected the API key. Check the key in your .env file.");
-  }
-  if (!response.ok) {
-    console.error(`DPLA answered with status ${response.status}`);
-    throw new Error("DPLA couldn't complete this search just now. Try again in a minute to include its results.");
-  }
-  return response.json();
+  return withTimeLimit(TIMEOUT_MS, async (signal) => {
+    const response = await fetch(url, { signal });
+    if (response.status === 401 || response.status === 403) {
+      throw new Error("DPLA rejected the API key. Check the key in your .env file.");
+    }
+    if (!response.ok) {
+      console.error(`DPLA answered with status ${response.status}`);
+      throw new Error("DPLA couldn't complete this search just now. Try again in a minute to include its results.");
+    }
+    return response.json();
+  });
 }
 
 // One DPLA search, optionally limited to one type of material.
@@ -308,14 +329,23 @@ const LOC_GAP_MS = 1000;
 let locLine = Promise.resolve(); // requests wait their turn in this line
 let lastLocRequest = 0;
 
-function politeLocFetch(url) {
+// Waits its turn, then asks the Library and returns its answer (the JSON).
+// The time limit starts when our turn comes, and covers reading the answer too.
+function politeLocRequest(url) {
   const myTurn = locLine.then(async () => {
     const wait = lastLocRequest + LOC_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     lastLocRequest = Date.now();
-    return fetch(url, {
-      headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(LOC_TIMEOUT_MS),
+    return withTimeLimit(LOC_TIMEOUT_MS, async (signal) => {
+      const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
+      if (response.status === 429) {
+        throw new Error("The Library of Congress is busy right now. Try again in a minute to include its results.");
+      }
+      if (!response.ok) {
+        console.error(`The Library of Congress answered with status ${response.status}`);
+        throw new Error("The Library of Congress couldn't complete this search just now. Try again in a minute to include its results.");
+      }
+      return response.json();
     });
   });
   locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
@@ -366,16 +396,7 @@ async function searchLoc(query, range) {
     url.searchParams.set("dates", `${range.from || 1000}/${range.to || 2100}`);
   }
 
-  const response = await politeLocFetch(url);
-  if (response.status === 429) {
-    throw new Error("The Library of Congress is busy right now. Try again in a minute to include its results.");
-  }
-  if (!response.ok) {
-    console.error(`The Library of Congress answered with status ${response.status}`);
-    throw new Error("The Library of Congress couldn't complete this search just now. Try again in a minute to include its results.");
-  }
-
-  const data = await response.json();
+  const data = await politeLocRequest(url);
   let results = reorderByWordsMatched(data.results || [], query).map(cleanLocItem);
 
   // Double-check with the same year reader DPLA uses, so both archives
@@ -483,18 +504,17 @@ async function europeanaRequest(params) {
   for (const [name, value] of Object.entries(params)) {
     if (value != null) url.searchParams.set(name, value);
   }
-  const response = await fetch(url, {
-    headers: { "X-Api-Key": EUROPEANA_KEY },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+  return withTimeLimit(TIMEOUT_MS, async (signal) => {
+    const response = await fetch(url, { headers: { "X-Api-Key": EUROPEANA_KEY }, signal });
+    if (response.status === 401 || response.status === 403) {
+      throw new Error("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
+    }
+    if (!response.ok) {
+      console.error(`Europeana answered with status ${response.status}`);
+      throw new Error("Europeana couldn't complete this search just now. Try again in a minute to include its results.");
+    }
+    return response.json();
   });
-  if (response.status === 401 || response.status === 403) {
-    throw new Error("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
-  }
-  if (!response.ok) {
-    console.error(`Europeana answered with status ${response.status}`);
-    throw new Error("Europeana couldn't complete this search just now. Try again in a minute to include its results.");
-  }
-  return response.json();
 }
 
 async function searchEuropeana(query, range) {
