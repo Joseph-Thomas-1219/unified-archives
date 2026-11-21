@@ -13,8 +13,8 @@ const path = require("path");
 
 const PORT = 3000;
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
-const RESULTS_PER_SOURCE = 20;
-const TIMEOUT_MS = 15000; // give up on an archive after 15 seconds
+const RESULTS_PER_SOURCE = 50; // extra, since near-duplicates get grouped into one card
+const TIMEOUT_MS = 30000; // give up on an archive after 30 seconds (loc.gov can take 10-15)
 const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
 // ---------- Small helpers for messy archive data ----------
@@ -44,6 +44,42 @@ function titleCase(text) {
     .split(" ")
     .map((word, i) => (i > 0 && small.includes(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
     .join(" ");
+}
+
+// ---------- Type of material ----------
+// Each archive names types its own way. These lists translate both into
+// one shared set of labels, so a photo is "Image" whichever archive it came from.
+
+const DPLA_TYPES = {
+  "image": "Image",
+  "text": "Text",
+  "moving image": "Film/Video",
+  "sound": "Audio",
+  "physical object": "Object",
+  "interactive resource": "Interactive",
+  "collection": "Collection",
+};
+
+const LOC_TYPES = {
+  "photo, print, drawing": "Image",
+  "manuscript/mixed material": "Manuscript",
+  "newspaper": "Newspaper",
+  "book": "Book",
+  "periodical": "Periodical",
+  "map": "Map",
+  "film, video": "Film/Video",
+  "audio recording": "Audio",
+  "notated music": "Sheet music",
+  "legislation": "Legislation",
+  "personal narrative": "Personal narrative",
+  "archived website": "Web archive",
+  "web page": "Web page",
+};
+
+function typeLabel(value, translations) {
+  const v = first(value);
+  if (typeof v !== "string") return null;
+  return translations[v.toLowerCase()] || titleCase(v.toLowerCase());
 }
 
 // ---------- Remembering recent searches (the cache) ----------
@@ -76,6 +112,7 @@ function cleanDplaItem(doc) {
   return {
     title: first(src.title) || "Untitled",
     date: date ? date.displayDate || date.begin || null : null,
+    type: typeLabel(src.type, DPLA_TYPES),
     institution: nameOf(doc.dataProvider) || nameOf(doc.provider),
     thumbnail: safeLink(doc.object),
     rights: rights,
@@ -144,6 +181,7 @@ function cleanLocItem(r) {
   return {
     title: first(r.title) || "Untitled",
     date: cleanLocDate(first(r.dates)) || r.date || null,
+    type: typeLabel(r.original_format, LOC_TYPES),
     institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
     thumbnail: thumb ? thumb.split("#")[0] : null, // drop the "#h=..&w=.." size note
     rights: rights,
@@ -182,10 +220,34 @@ async function searchLoc(query) {
 
 // ---------- Searching everything and merging ----------
 
+// siteSearch: the archive's own search page, used for "see all similar items" links.
 const SOURCES = [
-  { name: "DPLA", search: searchDpla },
-  { name: "Library of Congress", search: searchLoc },
+  { name: "DPLA", search: searchDpla, siteSearch: "https://dp.la/search?q=" },
+  { name: "Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=" },
 ];
+
+// Group near-duplicates: results from the same institution with the same
+// title (ignoring brackets, punctuation and capitals) become one card.
+// Example: 13 frames titled "[Image from LOOK - Job 70-5607 titled Black Panthers]"
+// show as one card with "+ 12 similar items".
+function groupSimilar(results, source) {
+  const groups = new Map();
+  for (const item of results) {
+    const title = item.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const key = `${title}|${item.institution}`;
+    if (groups.has(key)) {
+      groups.get(key).similarCount += 1;
+    } else {
+      // The archive's highest-ranked item stands in for the group.
+      groups.set(key, {
+        ...item,
+        similarCount: 0,
+        similarLink: source.siteSearch + encodeURIComponent(`"${item.title.replace(/[\[\]"]/g, "")}"`),
+      });
+    }
+  }
+  return [...groups.values()];
+}
 
 // Ask one archive, using the cache when we can.
 async function searchOneSource(source, query) {
@@ -220,7 +282,7 @@ async function searchAll(query) {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
       counts[name] = answer.value.total;
-      lists.push(answer.value.results);
+      lists.push(groupSimilar(answer.value.results, SOURCES[i]));
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
         ? `${name} took too long to answer.`
