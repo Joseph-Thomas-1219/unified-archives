@@ -59,6 +59,41 @@
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
 
+    /* ---------- Result details: a panel that floats just below the card ---------- */
+    .result { position: relative; }
+    .result .text { flex: 1 1 auto; }
+    #cards-hint { margin: 0 0 10px; font: 0.85rem system-ui, sans-serif; color: var(--muted); }
+    /* The "Details ▾" button on the right side of each card. */
+    button.details-toggle {
+      flex: 0 0 auto; align-self: center; display: flex; flex-direction: column; align-items: center;
+      gap: 2px; min-width: 44px; min-height: 44px; padding: 6px 4px; margin: -6px -6px -6px 0;
+      background: transparent; color: var(--accent); border-radius: 6px;
+      font: 600 0.7rem system-ui, sans-serif; letter-spacing: 0.02em;
+    }
+    button.details-toggle .chevron { font-size: 1.1rem; line-height: 1; transition: transform 0.15s; }
+    .result:hover button.details-toggle, button.details-toggle:focus-visible { background: #f3e9e1; }
+    .result.open button.details-toggle .chevron { transform: rotate(180deg); }
+    .result.open { border-color: var(--accent); border-radius: 8px 8px 0 0; }
+    .details {
+      position: absolute; left: -1px; right: -1px; top: calc(100% - 1px); z-index: 10;
+      padding: 12px 16px 14px; background: var(--card);
+      border: 1px solid var(--accent); border-top: 1px dashed var(--border); border-radius: 0 0 8px 8px;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.12);
+      font-size: 0.92rem; overflow-wrap: anywhere;
+    }
+    .details[hidden] { display: none; }
+    .details p { margin: 0 0 8px; }
+    .details .facts { color: var(--muted); font-size: 0.88rem; }
+    .details .desc { line-height: 1.45; }
+    .details mark { background: #f6e3a8; color: inherit; padding: 0 1px; border-radius: 2px; }
+    .details .subjects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .details .subjects .label { color: var(--muted); font-size: 0.88rem; }
+    button.subject {
+      padding: 2px 9px; font: 0.82rem/1.4 system-ui, sans-serif; color: var(--accent);
+      background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+    }
+    button.subject:hover, button.subject:focus-visible { border-color: var(--accent); }
+
     /* ---------- Overview panel: counts that double as filters ---------- */
     .overview {
       margin: 0 0 16px; padding: 12px 16px;
@@ -137,6 +172,7 @@
       <p class="hint" id="overview-hint"></p>
       <div id="facets"></div>
     </details>
+    <p id="cards-hint" hidden></p>
     <div id="results"></div>
 
     <footer>
@@ -162,6 +198,11 @@
     let allResults = [];
     let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped: 1,889 matches in DPLA, ..."
     let noteText = "";
+    let lastQuery = ""; // the words to highlight in descriptions
+
+    // Can this device hover (a mouse or trackpad)? Phones and tablets can't,
+    // so there the Details button is the only way to open a card's details.
+    const CAN_HOVER = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault(); // stop the page from reloading
@@ -173,6 +214,7 @@
       statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
       resultsBox.innerHTML = "";
       overview.hidden = true;
+      document.getElementById("cards-hint").hidden = true;
       allResults = [];
       clearFilters();
 
@@ -200,7 +242,14 @@
           return;
         }
         allResults = data.results;
+        lastQuery = query;
         summaryText = `${rangeText}, with similar items grouped: ${countText}.`;
+        // One line telling people the details are there, worded for their device.
+        const hint = document.getElementById("cards-hint");
+        hint.textContent = CAN_HOVER
+          ? "Tip: rest your pointer on a result, or click Details ▾, to see its creator, description and subjects."
+          : "Tip: tap Details ▾ on a result to see its creator, description and subjects.";
+        hint.hidden = false;
         // Open the panel on wide screens; on phones it starts folded so results come first.
         overview.open = window.innerWidth >= 600;
         overview.hidden = false;
@@ -256,6 +305,7 @@
     // Show the results that match the filters, and redraw the panel.
     function showResults() {
       const shown = allResults.filter((item) => matches(item));
+      openCard = null; // the old cards (and any open panel) are about to be replaced
       resultsBox.innerHTML = "";
       shown.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
       statusLine.textContent = anyFilter()
@@ -507,8 +557,176 @@
       }
 
       card.appendChild(text);
+
+      // The details panel and the "Details ▾" button that opens it. Cards
+      // whose record has nothing extra get neither.
+      const panel = makeDetailsPanel(item);
+      if (panel) {
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "details-toggle";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-label", `Show details for ${item.title}`);
+        const chevron = document.createElement("span");
+        chevron.className = "chevron";
+        chevron.setAttribute("aria-hidden", "true");
+        chevron.textContent = "▾";
+        toggle.append(chevron, "Details");
+        card.append(toggle, panel);
+        setUpDetails(card, toggle, panel);
+      }
       return card;
     }
+
+    // ---------- The details panel ----------
+
+    // Builds the panel's contents from what the archive sent. Returns null if
+    // there's nothing beyond what the card already shows.
+    function makeDetailsPanel(item) {
+      const panel = document.createElement("div");
+      panel.className = "details";
+      panel.hidden = true;
+
+      // Who, where, what language: "By John Shearer · Place: Chicago · Language: English"
+      const facts = [];
+      if (item.creators && item.creators.length) facts.push(`By ${item.creators.join("; ")}`);
+      if (item.places && item.places.length) facts.push(`Place: ${item.places.join(", ")}`);
+      if (item.languages && item.languages.length) facts.push(`Language: ${item.languages.join(", ")}`);
+      if (facts.length) {
+        const p = document.createElement("p");
+        p.className = "facts";
+        p.textContent = facts.join(" · ");
+        panel.appendChild(p);
+      }
+
+      // The archive's own description, with the search words highlighted.
+      if (item.description) {
+        const p = document.createElement("p");
+        p.className = "desc";
+        appendHighlighted(p, item.description, lastQuery);
+        panel.appendChild(p);
+      }
+
+      // Up to five subject headings. Clicking one searches for that subject.
+      const subjects = (item.subjects || []).slice(0, 5);
+      if (subjects.length) {
+        const row = document.createElement("div");
+        row.className = "subjects";
+        const label = document.createElement("span");
+        label.className = "label";
+        label.textContent = "Subjects:";
+        row.appendChild(label);
+        for (const subject of subjects) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "subject";
+          b.textContent = niceCase(subject);
+          b.title = `Search for "${niceCase(subject)}"`;
+          b.addEventListener("click", () => searchFor(niceCase(subject)));
+          row.appendChild(b);
+        }
+        panel.appendChild(row);
+      }
+
+      // The larger collection it belongs to.
+      if (item.collection) {
+        const p = document.createElement("p");
+        p.className = "facts";
+        p.textContent = `Part of: ${item.collection}`;
+        panel.appendChild(p);
+      }
+
+      return panel.childElementCount ? panel : null;
+    }
+
+    // "black panther party" (the Library writes subjects in lowercase) -> "Black Panther Party"
+    function niceCase(text) {
+      return text === text.toLowerCase() ? text.replace(/(^|[\s(-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : text;
+    }
+
+    // Start a new search for a subject heading, keeping any From/To years.
+    function searchFor(words) {
+      document.getElementById("query").value = words;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      form.requestSubmit();
+    }
+
+    // Adds `text` to `parent`, wrapping the search words in <mark> so they stand
+    // out. Uses text nodes, not HTML, so archive text can't break the page.
+    // Matches the start of words, so "panther" also marks "Panthers".
+    function appendHighlighted(parent, text, query) {
+      const skip = new Set(["the", "of", "and", "or", "in", "on", "a", "an", "to", "for", "el", "la", "los", "las", "de", "del", "y", "en"]);
+      const words = (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
+        .filter((w) => w.length >= 3 && !skip.has(w))
+        .map((w) => (w.length > 4 && w.endsWith("s") ? w.slice(0, -1) : w)) // "panthers" -> "panther"
+        .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      if (!words.length) return parent.append(text);
+      const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join("|")})[\\p{L}\\p{N}]*`, "giu");
+      let last = 0;
+      for (const match of text.matchAll(pattern)) {
+        parent.append(text.slice(last, match.index));
+        const mark = document.createElement("mark");
+        mark.textContent = match[0];
+        parent.appendChild(mark);
+        last = match.index + match[0].length;
+      }
+      parent.append(text.slice(last));
+    }
+
+    // Opening and closing. On a computer, resting the pointer on a card for a
+    // moment opens its panel and moving away closes it. Clicking Details (the
+    // only way on phones and tablets) keeps it open until clicked again, Escape
+    // is pressed, or you click elsewhere. Only one panel is open at a time.
+    let openCard = null;
+
+    function setUpDetails(card, toggle, panel) {
+      let hoverTimer = null;
+      let pinned = false; // opened by a click, so hovering away doesn't close it
+
+      const open = () => {
+        if (openCard && openCard !== card) openCard.closeDetails();
+        panel.hidden = false;
+        card.classList.add("open");
+        toggle.setAttribute("aria-expanded", "true");
+        openCard = card;
+      };
+      const close = () => {
+        clearTimeout(hoverTimer);
+        pinned = false;
+        panel.hidden = true;
+        card.classList.remove("open");
+        toggle.setAttribute("aria-expanded", "false");
+        if (openCard === card) openCard = null;
+      };
+      card.closeDetails = close;
+
+      toggle.addEventListener("click", () => {
+        if (!panel.hidden && pinned) return close();
+        pinned = true;
+        open();
+      });
+
+      if (CAN_HOVER) {
+        // A short wait before opening, so sweeping the pointer down the list
+        // doesn't flash every panel open.
+        card.addEventListener("mouseenter", () => {
+          clearTimeout(hoverTimer);
+          hoverTimer = setTimeout(open, 350);
+        });
+        card.addEventListener("mouseleave", () => {
+          clearTimeout(hoverTimer);
+          if (!pinned) hoverTimer = setTimeout(close, 150);
+        });
+      }
+    }
+
+    // Escape, or a click outside the open card, closes its panel.
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && openCard) openCard.closeDetails();
+    });
+    document.addEventListener("click", (event) => {
+      if (openCard && !openCard.contains(event.target)) openCard.closeDetails();
+    });
 
     function addMeta(parent, label, value) {
       const p = document.createElement("p");

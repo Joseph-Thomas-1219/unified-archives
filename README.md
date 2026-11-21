@@ -19,8 +19,9 @@ Early development. Working now:
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
 - Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`; compare with `node tests/relevance-check.js after`).
 - An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
+- Result details: rest the pointer on a result (or click "Details ▾"; tap on phones) to see its creator, place, language, description with your search words highlighted, subject headings (click one to search for it) and collection.
 
-Next: richer result cards (creator, description, collection, place), then citations and a saved list you can export to Zotero.
+Next: citations and a saved list you can export to Zotero.
 
 ## Running it on your own computer
 

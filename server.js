@@ -67,6 +67,23 @@ function languageNames(value) {
   return [...new Set(names)];
 }
 
+// Creators for display: up to 3 tidy names. "shearer, john" -> "John Shearer".
+// Names with dates or parentheses ("Garry, Charles R., 1909-",
+// "KPFA (Radio station : Berkeley, Calif.)") are left as the archive wrote
+// them, since flipping those would garble them. Web addresses are dropped.
+function tidyCreators(value) {
+  return [...new Set(
+    textList(value)
+      .flatMap((v) => v.split(/\s*;\s*/))
+      .filter((v) => v && !/^https?:/i.test(v))
+      .map((v) => (v === v.toLowerCase() ? titleCase(v) : v)) // all lowercase (loc.gov) -> Title Case
+      .map((v) => {
+        const parts = v.match(/^([^,()\d]+),\s*([^,()\d]+?)\.?$/); // exactly "Last, First"
+        return parts ? `${parts[2].trim()} ${parts[1].trim()}` : v;
+      })
+  )].slice(0, 3);
+}
+
 // Only allow normal web links (protects the page from odd or harmful links).
 function safeLink(url) {
   const u = first(url);
@@ -180,6 +197,10 @@ function cleanDplaItem(doc) {
     formats: textList(src.format),
     creator: textList(src.creator).join("; "),
     languages: languageNames(src.language),
+    // Shown in the card's details panel:
+    creators: tidyCreators(src.creator),
+    places: textList(src.spatial).slice(0, 2),
+    collection: textList(src.collection)[0] || null,
   };
 }
 
@@ -265,7 +286,7 @@ const DPLA_FIELDS = [
   // for ranking:
   // (DPLA only accepts subject headings as "sourceResource.subject.name")
   "sourceResource.subject.name", "sourceResource.description", "sourceResource.format", "sourceResource.creator",
-  "sourceResource.language.name",
+  "sourceResource.language.name", "sourceResource.spatial.name", "sourceResource.collection.title",
 ].join(",");
 
 async function searchDplaByDate(query, range) {
@@ -398,6 +419,16 @@ function cleanLocItem(r) {
     formats: [...textList(r.original_format), ...textList(r.partof)],
     creator: textList(r.contributor).join("; "),
     languages: languageNames(r.language),
+    // Shown in the card's details panel. The Library writes places and
+    // collections in lowercase ("chicago", "look collection").
+    creators: tidyCreators(r.contributor),
+    places: textList(r.location).slice(0, 2).map((p) => titleCase(p)),
+    collection: (() => {
+      const name = (r.partof || []).find(
+        (p) => typeof p === "string" && p.includes("collection") && !p.includes("division")
+      );
+      return name ? titleCase(name) : null;
+    })(),
   };
 }
 
@@ -476,6 +507,15 @@ function europeanaPage(guid) {
   return link ? link.split("?")[0] : null;
 }
 
+// Europeana repeats each place in many languages ("Mexiko", "Мексика",
+// "México", ...). Use the English names if there are any, then Spanish,
+// then whatever comes first. Up to 2 places.
+function europeanaPlaces(item) {
+  const byLanguage = item.edmPlaceLabelLangAware || {};
+  const pick = byLanguage.en || byLanguage.es || byLanguage.def || Object.values(byLanguage)[0] || [];
+  return [...new Set(textList(pick))].slice(0, 2);
+}
+
 function cleanEuropeanaItem(item) {
   const rights = first(item.rights) || null;
   return {
@@ -498,6 +538,11 @@ function cleanEuropeanaItem(item) {
     // Europeana's language is often the language of the catalog record
     // (e.g. Swedish for a Swedish museum's photo), not of the item itself.
     languages: languageNames(item.language),
+    // Shown in the card's details panel. Europeana's collection names are
+    // internal codes ("342_Hispana_IURISDigital"), so they're left out.
+    creators: tidyCreators(item.dcCreator),
+    places: europeanaPlaces(item),
+    collection: null,
   };
 }
 
@@ -706,6 +751,11 @@ async function searchAll(query, range) {
     ...item,
     score: Math.round(item.score * 10) / 10, // shown only by the test script
     years: yearRange(item.date), // { start, end } or null; the page uses it for the decade chart
+    // The details panel shows the start of the description; ranking (above)
+    // already used the full text.
+    description: item.description && item.description.length > 700
+      ? item.description.slice(0, 700).replace(/\s+\S*$/, "") + "…"
+      : item.description,
   }));
   return { results, counts, problems, notes, period };
 }
