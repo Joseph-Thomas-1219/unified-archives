@@ -22,11 +22,15 @@
     main { max-width: 760px; margin: 0 auto; padding: 32px 16px; }
     h1 { margin: 0 0 4px; font-size: 2rem; }
     .tagline { margin: 0 0 24px; color: var(--muted); }
-    form { display: flex; gap: 8px; }
-    input[type="search"] {
-      flex: 1; padding: 10px 12px; font-size: 1rem;
+    form { display: flex; flex-wrap: wrap; gap: 8px; }
+    input[type="search"], input[type="number"] {
+      padding: 10px 12px; font-size: 1rem;
       border: 1px solid var(--border); border-radius: 6px;
     }
+    input[type="search"] { flex: 1 1 240px; min-width: 0; }
+    .years { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.95rem; }
+    .years label { display: flex; gap: 6px; align-items: center; }
+    .years input { width: 5.5em; }
     button {
       padding: 10px 18px; font-size: 1rem; border: 0; border-radius: 6px;
       background: var(--accent); color: #fff; cursor: pointer;
@@ -63,6 +67,10 @@
 
     <form id="search-form">
       <input type="search" id="query" placeholder="Try: volador, suffrage, Gold Rush letters" required>
+      <div class="years">
+        <label>From <input type="number" id="from" min="1000" max="2100" placeholder="year"></label>
+        <label>To <input type="number" id="to" min="1000" max="2100" placeholder="year"></label>
+      </div>
       <button type="submit">Search</button>
     </form>
 
@@ -84,14 +92,22 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault(); // stop the page from reloading
       const query = document.getElementById("query").value.trim();
+      const from = document.getElementById("from").value.trim();
+      const to = document.getElementById("to").value.trim();
       if (!query) return;
 
-      statusLine.textContent = "Searching…";
+      statusLine.textContent = "Searching… (a new search can take up to a minute; the Library of Congress is slow)";
       resultsBox.innerHTML = "";
+
+      // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
+      const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
 
       try {
         // Ask OUR server (not DPLA directly), so the key stays hidden.
-        const response = await fetch("/api/search?q=" + encodeURIComponent(query));
+        const params = new URLSearchParams({ q: query });
+        if (from) params.set("from", from);
+        if (to) params.set("to", to);
+        const response = await fetch("/api/search?" + params);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Something went wrong.");
 
@@ -99,14 +115,15 @@
         const countText = Object.entries(data.counts)
           .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${source === "DPLA" ? "DPLA" : "the " + source}`)
           .join(", ");
-        const problemText = data.problems.length ? " Note: " + data.problems.join(" ") : "";
+        const notes = [...data.notes, ...data.problems];
+        const noteText = notes.length ? " Note: " + notes.join(" ") : "";
 
         if (data.results.length === 0) {
-          statusLine.textContent = "No results found." + problemText;
+          statusLine.textContent = `No results found${rangeText}.` + noteText;
           return;
         }
         statusLine.textContent =
-          `Showing ${data.results.length} results, with similar items grouped: ${countText}.` + problemText;
+          `Showing ${data.results.length} results${rangeText}, with similar items grouped: ${countText}.` + noteText;
         data.results.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
       } catch (err) {
         statusLine.textContent = "Error: " + err.message;

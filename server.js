@@ -47,6 +47,35 @@ function titleCase(text) {
     .join(" ");
 }
 
+// ---------- Reading years out of messy dates ----------
+// Archives write dates every which way. This pulls out the years and returns
+// the earliest and latest:
+//   "1969/06/16"     -> 1969 to 1969
+//   "ca. 1906-1920"  -> 1906 to 1920
+//   "1848–1957"      -> 1848 to 1957
+//   "1960s"          -> 1960 to 1969
+//   "Unknown", "nd"  -> null (no readable year)
+function yearRange(dateText) {
+  if (typeof dateText !== "string") return null;
+  const years = [];
+  for (const match of dateText.matchAll(/(?<!\d)(1\d{3}|20\d{2})(s)?(?!\d)/g)) {
+    const year = Number(match[1]);
+    years.push(year);
+    if (match[2] && year % 10 === 0) years.push(year + 9); // a decade like "1960s"
+  }
+  if (years.length === 0) return null;
+  return { start: Math.min(...years), end: Math.max(...years) };
+}
+
+// Does an item's date overlap the chosen range? true, false, or null if the
+// date has no readable year. Overlap means a collection dated 1900-1980 counts
+// for 1965-1975, since it may hold material from those years.
+function fitsRange(dateText, range) {
+  const years = yearRange(dateText);
+  if (!years) return null;
+  return (range.from == null || years.end >= range.from) && (range.to == null || years.start <= range.to);
+}
+
 // ---------- Type of material ----------
 // Each archive names types its own way. These lists translate both into
 // one shared set of labels, so a photo is "Image" whichever archive it came from.
@@ -132,7 +161,9 @@ const DPLA_EXTRA_TYPES = [
   { type: "moving image", count: 5 },
 ];
 
-async function searchDpla(query) {
+async function searchDpla(query, range) {
+  if (range.from || range.to) return searchDplaByDate(query, range);
+
   const [main, ...extras] = await Promise.allSettled([
     searchDplaOnce(query, null, RESULTS_PER_SOURCE),
     ...DPLA_EXTRA_TYPES.map((t) => searchDplaOnce(query, t.type, t.count)),
@@ -140,8 +171,12 @@ async function searchDpla(query) {
   if (main.status === "rejected") throw main.reason; // the main search must work
   // If an extra search fails, just skip it.
   const lists = [main.value.results, ...extras.filter((e) => e.status === "fulfilled").map((e) => e.value.results)];
+  return { total: main.value.total, results: mixTypes(lists) };
+}
 
-  // The same item can turn up in the main search and a type search; keep it once.
+// The same item can turn up in the main list and a type list; keep it once.
+// Then take turns: main #1, text #1, sound #1, film #1, main #2, ...
+function mixTypes(lists) {
   const seen = new Set();
   const unique = lists.map((list) =>
     list.filter((item) => {
@@ -151,17 +186,15 @@ async function searchDpla(query) {
       return true;
     })
   );
-
-  // Take turns: main #1, text #1, sound #1, film #1, main #2, ...
-  return { total: main.value.total, results: takeTurns(unique) };
+  return takeTurns(unique);
 }
 
-// One request to DPLA, optionally limited to one type of material.
-async function searchDplaOnce(query, type, count) {
+// One request to DPLA. "params" are the search settings; empty ones are skipped.
+async function dplaRequest(params) {
   const url = new URL("https://api.dp.la/v2/items");
-  url.searchParams.set("q", query);
-  url.searchParams.set("page_size", count);
-  if (type) url.searchParams.set("sourceResource.type", type);
+  for (const [name, value] of Object.entries(params)) {
+    if (value != null) url.searchParams.set(name, value);
+  }
   url.searchParams.set("api_key", DPLA_KEY);
 
   const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -171,12 +204,100 @@ async function searchDplaOnce(query, type, count) {
   if (!response.ok) {
     throw new Error(`DPLA had a problem (status ${response.status}).`);
   }
+  return response.json();
+}
 
-  const data = await response.json();
+// One DPLA search, optionally limited to one type of material.
+async function searchDplaOnce(query, type, count) {
+  const data = await dplaRequest({ q: query, page_size: count, "sourceResource.type": type });
   return {
     total: data.count || 0,
     results: (data.docs || []).map(cleanDplaItem),
   };
+}
+
+// ---------- DPLA with a date range ----------
+// DPLA's own date filter only sees standardized dates, which most records
+// lack (e.g. the Sacramento photos only say "1969/06/16"). For "black panthers"
+// 1965-1975 it finds 80 of 732 matching items. So instead we download up to
+// 2,000 matches (4 requests of 500, only the fields we show; ~1-2 seconds)
+// and read every date ourselves.
+
+const DPLA_PAGE_SIZE = 500; // the most DPLA allows per request
+const DPLA_DOWNLOAD_PAGES = 4; // 4 x 500 = up to 2,000 matches checked
+const DPLA_FIELDS = [
+  "id", "isShownAt", "object", "rights", "dataProvider", "provider",
+  "sourceResource.title", "sourceResource.date", "sourceResource.type", "sourceResource.rights",
+].join(",");
+
+async function searchDplaByDate(query, range) {
+  const page = (n) => dplaRequest({ q: query, page_size: DPLA_PAGE_SIZE, page: n, fields: DPLA_FIELDS });
+
+  const firstPage = await page(1);
+  const totalMatches = firstPage.count || 0;
+  const pageCount = Math.min(DPLA_DOWNLOAD_PAGES, Math.ceil(totalMatches / DPLA_PAGE_SIZE));
+  const otherPages = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
+  );
+  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.docs || []);
+  const checkedAll = downloaded.length >= totalMatches;
+
+  // Too many matches to check them all: also use DPLA's own date filter,
+  // which reaches beyond the 2,000 for items that do have standardized dates.
+  const notes = [];
+  let fromDplaFilter = [];
+  if (!checkedAll) {
+    const filtered = await dplaRequest({
+      q: query,
+      page_size: DPLA_PAGE_SIZE,
+      fields: DPLA_FIELDS,
+      "sourceResource.date.after": range.from,
+      "sourceResource.date.before": range.to,
+    });
+    fromDplaFilter = filtered.docs || [];
+    notes.push(
+      `DPLA has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
+        `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
+    );
+  }
+
+  // Keep each item once, read its date, and sort it into the range or not.
+  const seen = new Set();
+  const inRange = [];
+  let undated = 0;
+  for (const raw of [...downloaded, ...fromDplaFilter]) {
+    if (seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    const item = cleanDplaItem(unflatten(raw));
+    const verdict = fitsRange(item.date, range);
+    if (verdict === null) undated += 1;
+    else if (verdict) inRange.push(item);
+  }
+
+  // Same mix of material as an ordinary search, picked from the in-range items.
+  const ofType = (label, count) => inRange.filter((item) => item.type === label).slice(0, count);
+  const results = mixTypes([
+    inRange.slice(0, RESULTS_PER_SOURCE),
+    ofType("Text", 10),
+    ofType("Audio", 5),
+    ofType("Film/Video", 5),
+  ]);
+
+  return { total: inRange.length, results, undated, notes };
+}
+
+// When we ask DPLA for only some fields, it answers with flat names like
+// "sourceResource.title". This rebuilds the usual nested shape so
+// cleanDplaItem can read it.
+function unflatten(flat) {
+  const doc = {};
+  for (const [name, value] of Object.entries(flat)) {
+    const parts = name.split(".");
+    let spot = doc;
+    for (const part of parts.slice(0, -1)) spot = spot[part] = spot[part] || {};
+    spot[parts[parts.length - 1]] = value;
+  }
+  return doc;
 }
 
 // ---------- Library of Congress ----------
@@ -227,7 +348,7 @@ function cleanLocItem(r) {
   };
 }
 
-async function searchLoc(query) {
+async function searchLoc(query, range) {
   const url = new URL("https://www.loc.gov/search/");
   url.searchParams.set("q", query);
   url.searchParams.set("fo", "json");
@@ -238,6 +359,11 @@ async function searchLoc(query) {
   // seen (scans, PDFs, newspapers) has an image, so "image" alone covers them.
   // Audio and video recordings are left out for now.
   url.searchParams.set("fa", "online-format:image");
+  // The Library's own date filter works well, since its dates are tidy.
+  // It needs both ends, so a blank one becomes year 1000 or 2100.
+  if (range.from || range.to) {
+    url.searchParams.set("dates", `${range.from || 1000}/${range.to || 2100}`);
+  }
 
   const response = await politeLocFetch(url);
   if (response.status === 429) {
@@ -248,9 +374,23 @@ async function searchLoc(query) {
   }
 
   const data = await response.json();
+  let results = reorderByWordsMatched(data.results || [], query).map(cleanLocItem);
+
+  // Double-check with the same year reader DPLA uses, so both archives
+  // follow one rule.
+  let undated = 0;
+  if (range.from || range.to) {
+    results = results.filter((item) => {
+      const verdict = fitsRange(item.date, range);
+      if (verdict === null) undated += 1;
+      return verdict === true;
+    });
+  }
+
   return {
     total: (data.pagination && data.pagination.of) || 0,
-    results: reorderByWordsMatched(data.results || [], query).map(cleanLocItem),
+    results,
+    undated,
   };
 }
 
@@ -332,11 +472,11 @@ function groupSimilar(results, source, query) {
 }
 
 // Ask one archive, using the cache when we can.
-async function searchOneSource(source, query) {
-  const key = `${source.name}|${query.toLowerCase()}`;
+async function searchOneSource(source, query, range) {
+  const key = `${source.name}|${query.toLowerCase()}|${range.from || ""}-${range.to || ""}`;
   const saved = fromCache(key);
   if (saved) return saved;
-  const fresh = await source.search(query);
+  const fresh = await source.search(query, range);
   saveToCache(key, fresh); // only successful answers are remembered
   return fresh;
 }
@@ -353,17 +493,22 @@ function takeTurns(lists) {
   return merged;
 }
 
-async function searchAll(query) {
+// range: { from, to } years; either can be null (no limit on that end).
+async function searchAll(query, range) {
   // Ask every archive at the same time; if one fails, keep the others.
-  const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query)));
+  const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query, range)));
 
   const counts = {};
   const problems = [];
+  const notes = [];
   const lists = [];
+  let undated = 0;
   answers.forEach((answer, i) => {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
       counts[name] = answer.value.total;
+      undated += answer.value.undated || 0;
+      notes.push(...(answer.value.notes || []));
       lists.push(groupSimilar(answer.value.results, SOURCES[i], query));
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
@@ -374,7 +519,20 @@ async function searchAll(query) {
     }
   });
 
-  return { results: takeTurns(lists), counts, problems };
+  if (undated > 0) {
+    notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable date ${undated === 1 ? "was" : "were"} left out.`);
+  }
+  return { results: takeTurns(lists), counts, problems, notes };
+}
+
+// Read a "From"/"To" year from the page. Blank means no limit.
+function readYear(text) {
+  if (!text) return { year: null };
+  const year = Number(text);
+  if (!Number.isInteger(year) || year < 1000 || year > 2100) {
+    return { error: "Years should be four digits, like 1965." };
+  }
+  return { year };
 }
 
 // ---------- The web server itself ----------
@@ -392,7 +550,14 @@ const server = http.createServer(async (req, res) => {
     const query = (url.searchParams.get("q") || "").trim();
     if (!query) return sendJson(res, 400, { error: "Type something to search for." });
 
-    const combined = await searchAll(query);
+    const from = readYear(url.searchParams.get("from"));
+    const to = readYear(url.searchParams.get("to"));
+    if (from.error || to.error) return sendJson(res, 400, { error: from.error || to.error });
+    if (from.year && to.year && from.year > to.year) {
+      return sendJson(res, 400, { error: "The \"From\" year is after the \"To\" year." });
+    }
+
+    const combined = await searchAll(query, { from: from.year, to: to.year });
     if (combined.problems.length === SOURCES.length) {
       return sendJson(res, 502, { error: combined.problems.join(" ") });
     }

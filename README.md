@@ -7,12 +7,18 @@ The site does not host or copy any documents. It sends each search to the archiv
 ## Sources
 
 - **Digital Public Library of America (DPLA)**: working
-- **Library of Congress**: next
+- **Library of Congress**: working
 - **Europeana**: planned
 
 ## Status
 
-Early development. Keyword search works for DPLA. Next come Library of Congress search, a combined results list, and filters for date and type of material.
+Early development. Working now:
+
+- One search across DPLA and the Library of Congress, merged into a single list
+- A mix of material types (text, audio, film, images), with near-duplicates grouped
+- Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
+
+Next: a filter for type of material, then Europeana.
 
 ## Running it on your own computer
 
