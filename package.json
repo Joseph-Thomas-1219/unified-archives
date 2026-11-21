@@ -1,0 +1,12 @@
+{
+  "name": "unified-archives",
+  "version": "0.1.0",
+  "description": "Free, noncommercial search across digital archives for primary sources.",
+  "private": true,
+  "scripts": {
+    "start": "node --env-file=.env server.js"
+  },
+  "engines": {
+    "node": ">=20.6"
+  }
+}
