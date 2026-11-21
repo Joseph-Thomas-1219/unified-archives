@@ -202,7 +202,8 @@ async function dplaRequest(params) {
     throw new Error("DPLA rejected the API key. Check the key in your .env file.");
   }
   if (!response.ok) {
-    throw new Error(`DPLA had a problem (status ${response.status}).`);
+    console.error(`DPLA answered with status ${response.status}`);
+    throw new Error("DPLA couldn't complete this search just now. Try again in a minute to include its results.");
   }
   return response.json();
 }
@@ -367,10 +368,11 @@ async function searchLoc(query, range) {
 
   const response = await politeLocFetch(url);
   if (response.status === 429) {
-    throw new Error("The Library of Congress is getting too many requests. Try again in a minute.");
+    throw new Error("The Library of Congress is busy right now. Try again in a minute to include its results.");
   }
   if (!response.ok) {
-    throw new Error(`The Library of Congress had a problem (status ${response.status}).`);
+    console.error(`The Library of Congress answered with status ${response.status}`);
+    throw new Error("The Library of Congress couldn't complete this search just now. Try again in a minute to include its results.");
   }
 
   const data = await response.json();
@@ -512,7 +514,7 @@ async function searchAll(query, range) {
       lists.push(groupSimilar(answer.value.results, SOURCES[i], query));
     } else {
       const reason = answer.reason && answer.reason.name === "TimeoutError"
-        ? `${name} took too long to answer.`
+        ? `Results from ${name === "DPLA" ? "DPLA" : "the " + name} are still on their way, so this list doesn't include them yet. Try the search again in a minute.`
         : answer.reason.message;
       console.error(`${name} search failed:`, reason);
       problems.push(reason);
