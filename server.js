@@ -1,7 +1,8 @@
 // server.js — the "middleman" between your web page and the archives.
 //
 // What it does:
-//   1. Shows the search page (public/index.html) when you visit http://localhost:3000
+//   1. Shows the search page (public/index.html) when you visit http://localhost:3000,
+//      and the site's other files in public/ (about page, robots.txt, icon)
 //   2. When the page asks for /api/search?q=something, it searches DPLA, the
 //      Library of Congress and Europeana at the same time, tidies up their
 //      answers, and merges them into one list.
@@ -16,8 +17,12 @@ const relevance = require("./relevance"); // the order results are shown in
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
 const RESULTS_PER_SOURCE = 50; // extra, since near-duplicates get grouped into one card
-const TIMEOUT_MS = 30000; // give up on DPLA after 30 seconds (it usually answers in 1-2)
-const LOC_TIMEOUT_MS = 45000; // loc.gov can take 30+ seconds for a search it hasn't seen
+const TIMEOUT_MS = 30000; // give up on one DPLA or Europeana request after 30 seconds (they usually answer in 1-2)
+// How long a visitor waits for the archives before we show what we have.
+// loc.gov can take 30+ seconds for a search it hasn't seen. An archive that is
+// still working after this keeps going in the background, and its answer is
+// saved, so searching again a minute later includes it.
+const USER_WAIT_MS = 45000;
 const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
 // ---------- Small helpers for messy archive data ----------
@@ -114,6 +119,53 @@ function withTimeLimit(ms, work) {
   return Promise.race([work(controller.signal), deadline]).finally(() => clearTimeout(timer));
 }
 
+// Wait for `promise` at most `ms` milliseconds, but WITHOUT cancelling it.
+// The visitor gets an answer in time, while a slow archive can still finish
+// in the background (its answer is then saved for next time).
+function waitAtMost(ms, promise) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error("stopped waiting; the search continues in the background");
+      err.stillComing = true;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+// An error whose message is written for the visitor, so the page can show it as is.
+function friendlyError(message) {
+  const err = new Error(message);
+  err.friendly = true;
+  return err;
+}
+
+// "the Library of Congress" -> "The Library of Congress" (for the start of a sentence)
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// What visitors see when an archive fails for a reason we can't explain better.
+function couldNotComplete(nameInSentence) {
+  return friendlyError(
+    `${capitalize(nameInSentence)} couldn't complete this search just now. Try again in a minute to include its results.`
+  );
+}
+
+// Read an archive's answer as JSON. If it sent something else (for example a
+// "you have been blocked" web page), report it in plain English instead of
+// showing visitors a technical error.
+async function readJson(response, nameInSentence) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    console.error(`${capitalize(nameInSentence)} sent something that isn't JSON (type: ${response.headers.get("content-type")})`);
+    throw couldNotComplete(nameInSentence);
+  }
+}
+
 // "prints and photographs division" -> "Prints and Photographs Division"
 function titleCase(text) {
   const small = ["and", "of", "the", "for", "in", "on"];
@@ -177,6 +229,85 @@ function fromCache(key) {
 function saveToCache(key, data) {
   if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value); // drop the oldest
   cache.set(key, { time: Date.now(), data });
+}
+
+// One name for "this archive, these words, these years". Used for the cache,
+// for sharing searches already underway, and for the progress line.
+// (Whether undated results are wanted isn't part of it: each archive's answer
+// keeps its undated items aside, so one answer serves both choices.)
+function searchKey(source, query, range) {
+  return `${source.name}|${query.toLowerCase()}|${range.from || ""}-${range.to || ""}`;
+}
+
+// ---------- Searches underway, and the progress line ----------
+// If two visitors (or one visitor clicking twice) run the same search while
+// it's still underway, the second waits for the first instead of asking the
+// archive again.
+const inFlight = new Map(); // search key -> the archive's answer, once it arrives
+
+// What we know about each recent search, for the page's progress line:
+// { state: "searching" | "ready" | "failed", started, ended } (times in ms).
+const PROGRESS_MAX_ENTRIES = 1000;
+const progress = new Map();
+
+function noteProgress(key, state) {
+  const now = Date.now();
+  const earlier = progress.get(key);
+  const started = state === "searching" || !earlier ? now : earlier.started;
+  progress.delete(key); // re-adding moves it to the end, so the oldest is first
+  progress.set(key, { state, started, ended: state === "searching" ? null : now });
+  if (progress.size > PROGRESS_MAX_ENTRIES) progress.delete(progress.keys().next().value);
+}
+
+// The progress-line answer for one archive: { state, seconds }.
+// "seconds" is how long the search has been running, or how long it took.
+function searchProgress(key) {
+  const record = progress.get(key);
+  const seconds = record ? Math.round(((record.ended || Date.now()) - record.started) / 1000) : 0;
+  if (inFlight.has(key)) return { state: "searching", seconds };
+  if (fromCache(key)) return { state: "ready", seconds };
+  const recent = record && record.ended && Date.now() - record.ended < CACHE_HOURS * 60 * 60 * 1000;
+  if (recent) return { state: record.state, seconds };
+  return { state: "idle", seconds: 0 };
+}
+
+// Ask the archive, then save its answer and note progress. Runs to the end
+// even after the visitor has stopped waiting (see USER_WAIT_MS).
+function startSearch(source, key, query, range) {
+  noteProgress(key, "searching");
+  const work = source.search(query, range)
+    .then((answer) => {
+      // Answers with missing parts aren't saved, so the next search tries again.
+      if (!answer.incomplete) saveToCache(key, answer);
+      noteProgress(key, "ready");
+      warnIfDataLooksOdd(source, answer.results);
+      return answer;
+    })
+    .catch((err) => {
+      noteProgress(key, "failed");
+      throw err;
+    })
+    .finally(() => inFlight.delete(key));
+  // Nobody may be waiting any more when it finishes; a late failure has
+  // already been noted above, so don't let it stop the server.
+  work.catch(() => {});
+  inFlight.set(key, work);
+  return work;
+}
+
+// A quiet sign that an archive changed how it describes items: if most of
+// its results suddenly have no title or no date, our cleaning code probably
+// no longer reads its answers correctly. Only a note for whoever runs the site.
+function warnIfDataLooksOdd(source, results) {
+  if (!results || results.length < 10) return;
+  const noTitle = results.filter((item) => !item.title || item.title === "Untitled").length;
+  const noDate = results.filter((item) => !item.date).length;
+  if (noTitle > results.length / 2) {
+    console.warn(`Warning: ${noTitle} of ${results.length} ${source.name} results have no title. Has ${source.name} changed its data format?`);
+  }
+  if (noDate > results.length / 2) {
+    console.warn(`Warning: ${noDate} of ${results.length} ${source.name} results have no date. Has ${source.name} changed its data format?`);
+  }
 }
 
 // ---------- DPLA ----------
@@ -258,13 +389,13 @@ async function dplaRequest(params) {
   return withTimeLimit(TIMEOUT_MS, async (signal) => {
     const response = await fetch(url, { signal });
     if (response.status === 401 || response.status === 403) {
-      throw new Error("DPLA rejected the API key. Check the key in your .env file.");
+      throw friendlyError("DPLA rejected the API key. Check the key in your .env file.");
     }
     if (!response.ok) {
       console.error(`DPLA answered with status ${response.status}`);
-      throw new Error("DPLA couldn't complete this search just now. Try again in a minute to include its results.");
+      throw couldNotComplete("DPLA");
     }
-    return response.json();
+    return readJson(response, "DPLA");
   });
 }
 
@@ -298,12 +429,16 @@ const DPLA_FIELDS = [
 async function searchDplaByDate(query, range) {
   const page = (n) => dplaRequest({ q: query, page_size: DPLA_PAGE_SIZE, page: n, fields: DPLA_FIELDS });
 
-  const firstPage = await page(1);
+  const firstPage = await page(1); // without the first page there's nothing to show
   const totalMatches = firstPage.count || 0;
   const pageCount = Math.min(DPLA_DOWNLOAD_PAGES, Math.ceil(totalMatches / DPLA_PAGE_SIZE));
-  const otherPages = await Promise.all(
+  // If one of the other pages fails, keep the pages that worked rather than
+  // losing all of DPLA's results.
+  const otherAnswers = await Promise.allSettled(
     Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
   );
+  const otherPages = otherAnswers.filter((a) => a.status === "fulfilled").map((a) => a.value);
+  let failedRequests = otherAnswers.length - otherPages.length;
   const downloaded = [firstPage, ...otherPages].flatMap((p) => p.docs || []);
   const checkedAll = downloaded.length >= totalMatches;
 
@@ -312,30 +447,38 @@ async function searchDplaByDate(query, range) {
   const notes = [];
   let fromDplaFilter = [];
   if (!checkedAll) {
-    const filtered = await dplaRequest({
-      q: query,
-      page_size: DPLA_PAGE_SIZE,
-      fields: DPLA_FIELDS,
-      "sourceResource.date.after": range.from,
-      "sourceResource.date.before": range.to,
-    });
-    fromDplaFilter = filtered.docs || [];
+    try {
+      const filtered = await dplaRequest({
+        q: query,
+        page_size: DPLA_PAGE_SIZE,
+        fields: DPLA_FIELDS,
+        "sourceResource.date.after": range.from,
+        "sourceResource.date.before": range.to,
+      });
+      fromDplaFilter = filtered.docs || [];
+    } catch (err) {
+      failedRequests += 1; // optional extra; carry on with what we have
+      console.error("DPLA's date-filtered request failed:", err.message);
+    }
     notes.push(
       `DPLA has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
         `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
     );
   }
+  if (failedRequests > 0) {
+    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Search again in a minute to include them.");
+  }
 
   // Keep each item once, read its date, and sort it into the range or not.
   const seen = new Set();
   const inRange = [];
-  let undated = 0;
+  const undatedItems = [];
   for (const raw of [...downloaded, ...fromDplaFilter]) {
     if (seen.has(raw.id)) continue;
     seen.add(raw.id);
     const item = cleanDplaItem(unflatten(raw));
     const verdict = fitsRange(item.date, range);
-    if (verdict === null) undated += 1;
+    if (verdict === null) undatedItems.push(item);
     else if (verdict) inRange.push(item);
   }
 
@@ -348,7 +491,22 @@ async function searchDplaByDate(query, range) {
     ofType("Film/Video", 5),
   ]);
 
-  return { total: inRange.length, results, undated, notes };
+  return {
+    total: inRange.length,
+    results,
+    undated: undatedItems.length,
+    undatedResults: keepUndated(undatedItems),
+    notes,
+    incomplete: failedRequests > 0, // not saved in the cache, so the next search tries again
+  };
+}
+
+// Items with no readable date are left out of a date-range search, unless the
+// visitor asks to include them (undated=1). Each archive keeps its top few
+// aside, marked, so the same saved answer works either way.
+const UNDATED_PER_SOURCE = 25; // fewer than the dated ones, since they may not fit the range
+function keepUndated(items) {
+  return items.slice(0, UNDATED_PER_SOURCE).map((item) => ({ ...item, undated: true }));
 }
 
 // When we ask DPLA for only some fields, it answers with flat names like
@@ -368,27 +526,46 @@ function unflatten(flat) {
 // ---------- Library of Congress ----------
 
 // Ask the Library at most once per second, one request at a time.
+// loc.gov blocks heavy traffic, so we also:
+//   - pause all requests to it for a few minutes after it says "too many requests" (429),
+//   - keep the waiting line short, and say "busy" right away when it's full.
 const LOC_GAP_MS = 1000;
+const LOC_HARD_LIMIT_MS = 120000; // a slow search may keep running this long in the background
+const LOC_MAX_WAITING = 5; // searches waiting in line (not counting the one running)
+const LOC_PAUSE_MS = 3 * 60 * 1000; // how long to leave loc.gov alone after a 429
+const LOC_BUSY = "The Library of Congress is busy right now. Try again in a few minutes to include its results.";
 let locLine = Promise.resolve(); // requests wait their turn in this line
 let lastLocRequest = 0;
+let locWaiting = 0; // requests in line that haven't started yet
+let locPausedUntil = 0; // time (ms) before which we don't ask loc.gov anything
 
 // Waits its turn, then asks the Library and returns its answer (the JSON).
 // The time limit starts when our turn comes, and covers reading the answer too.
 function politeLocRequest(url) {
+  if (Date.now() < locPausedUntil || locWaiting >= LOC_MAX_WAITING) {
+    return Promise.reject(friendlyError(LOC_BUSY));
+  }
+  locWaiting += 1;
   const myTurn = locLine.then(async () => {
+    locWaiting -= 1;
+    // loc.gov may have asked us to slow down while this request waited in line.
+    if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
     const wait = lastLocRequest + LOC_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     lastLocRequest = Date.now();
-    return withTimeLimit(LOC_TIMEOUT_MS, async (signal) => {
+    return withTimeLimit(LOC_HARD_LIMIT_MS, async (signal) => {
       const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       if (response.status === 429) {
-        throw new Error("The Library of Congress is busy right now. Try again in a minute to include its results.");
+        locPausedUntil = Date.now() + LOC_PAUSE_MS;
+        console.warn("The Library of Congress asked us to slow down (429). Pausing requests to it for 3 minutes.");
+        throw friendlyError(LOC_BUSY);
       }
       if (!response.ok) {
-        console.error(`The Library of Congress answered with status ${response.status}`);
-        throw new Error("The Library of Congress couldn't complete this search just now. Try again in a minute to include its results.");
+        const seconds = Math.round((Date.now() - lastLocRequest) / 1000);
+        console.error(`The Library of Congress answered with status ${response.status} after ${seconds} seconds`);
+        throw couldNotComplete("the Library of Congress");
       }
-      return response.json();
+      return readJson(response, "the Library of Congress");
     });
   });
   locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
@@ -460,12 +637,12 @@ async function searchLoc(query, range) {
   let results = (data.results || []).map(cleanLocItem);
 
   // Double-check with the same year reader DPLA uses, so both archives
-  // follow one rule.
-  let undated = 0;
+  // follow one rule. Items without a readable date are kept aside.
+  const undatedItems = [];
   if (range.from || range.to) {
     results = results.filter((item) => {
       const verdict = fitsRange(item.date, range);
-      if (verdict === null) undated += 1;
+      if (verdict === null) undatedItems.push(item);
       return verdict === true;
     });
   }
@@ -473,7 +650,8 @@ async function searchLoc(query, range) {
   return {
     total: (data.pagination && data.pagination.of) || 0,
     results,
-    undated,
+    undated: undatedItems.length,
+    undatedResults: keepUndated(undatedItems),
   };
 }
 
@@ -562,13 +740,13 @@ async function europeanaRequest(params) {
   return withTimeLimit(TIMEOUT_MS, async (signal) => {
     const response = await fetch(url, { headers: { "X-Api-Key": EUROPEANA_KEY }, signal });
     if (response.status === 401 || response.status === 403) {
-      throw new Error("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
+      throw friendlyError("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
     }
     if (!response.ok) {
       console.error(`Europeana answered with status ${response.status}`);
-      throw new Error("Europeana couldn't complete this search just now. Try again in a minute to include its results.");
+      throw couldNotComplete("Europeana");
     }
-    return response.json();
+    return readJson(response, "Europeana");
   });
 }
 
@@ -616,17 +794,23 @@ async function searchEuropeanaByDate(query, range) {
 
   const seen = new Set();
   const inRange = [];
-  let undated = 0;
+  const undatedItems = [];
   for (const raw of [...downloaded, ...fromEuropeanaFilter]) {
     if (seen.has(raw.id)) continue;
     seen.add(raw.id);
     const item = cleanEuropeanaItem(raw);
     const verdict = fitsRange(item.date, range);
-    if (verdict === null) undated += 1;
+    if (verdict === null) undatedItems.push(item);
     else if (verdict) inRange.push(item);
   }
 
-  return { total: inRange.length, results: inRange.slice(0, RESULTS_PER_SOURCE), undated, notes };
+  return {
+    total: inRange.length,
+    results: inRange.slice(0, RESULTS_PER_SOURCE),
+    undated: undatedItems.length,
+    undatedResults: keepUndated(undatedItems),
+    notes,
+  };
 }
 
 // ---------- Searching everything and merging ----------
@@ -686,13 +870,26 @@ function groupSimilar(results, source, query) {
 }
 
 // Ask one archive, using the cache when we can.
+// If the same search is already underway, wait for that one instead.
+// The visitor waits at most USER_WAIT_MS; the search itself may run longer.
 async function searchOneSource(source, query, range) {
-  const key = `${source.name}|${query.toLowerCase()}|${range.from || ""}-${range.to || ""}`;
+  const key = searchKey(source, query, range);
   const saved = fromCache(key);
   if (saved) return saved;
-  const fresh = await source.search(query, range);
-  saveToCache(key, fresh); // only successful answers are remembered
-  return fresh;
+  const work = inFlight.get(key) || startSearch(source, key, query, range);
+  return waitAtMost(USER_WAIT_MS, work);
+}
+
+// The plain-English problem shown when an archive's results are missing.
+function problemMessage(source, reason) {
+  if (reason && reason.stillComing) {
+    return `Results from ${source.inSentence} are still on their way, so this list doesn't include them yet. Search again in a minute and they'll be included.`;
+  }
+  if (reason && reason.name === "TimeoutError") {
+    return `${capitalize(source.inSentence)} took too long to answer. Try again in a minute to include its results.`;
+  }
+  if (reason && reason.friendly) return reason.message;
+  return couldNotComplete(source.inSentence).message; // e.g. no internet connection
 }
 
 // Take turns: DPLA #1, LoC #1, Europeana #1, DPLA #2, LoC #2, ...
@@ -708,7 +905,12 @@ function takeTurns(lists) {
 }
 
 // range: { from, to } years; either can be null (no limit on that end).
-async function searchAll(query, range) {
+// includeUndated: with a date range, also show results that have no readable date.
+async function searchAll(query, range, includeUndated) {
+  // How results are scored (see relevance.js). Read first, so a problem with
+  // the words shows up before any archive is asked.
+  const search = relevance.readSearch(query);
+
   // Ask every archive at the same time; if one fails, keep the others.
   const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query, range)));
 
@@ -716,18 +918,21 @@ async function searchAll(query, range) {
   const problems = [];
   const notes = [];
   const scoredLists = []; // one list per archive that answered
-  let undated = 0;
+  let undated = 0; // results without a readable date that the archives found
+  let undatedShown = 0; // ... and how many of them are included (undated=1)
 
-  // Score every result (see relevance.js). Copies are made, so the cached
-  // answers stay untouched.
-  const search = relevance.readSearch(query);
+  // Score every result. Copies are made, so the cached answers stay untouched.
   answers.forEach((answer, i) => {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
       counts[name] = answer.value.total;
       undated += answer.value.undated || 0;
       notes.push(...(answer.value.notes || []));
-      const results = answer.value.results;
+      let results = answer.value.results;
+      if (includeUndated && answer.value.undatedResults) {
+        results = [...results, ...answer.value.undatedResults]; // after the dated ones
+        undatedShown += answer.value.undatedResults.length;
+      }
       scoredLists.push({
         source: SOURCES[i],
         items: results.map((item, position) => ({
@@ -736,15 +941,16 @@ async function searchAll(query, range) {
         })),
       });
     } else {
-      const reason = answer.reason && answer.reason.name === "TimeoutError"
-        ? `Results from ${SOURCES[i].inSentence} are still on their way, so this list doesn't include them yet. Try the search again in a minute.`
-        : answer.reason.message;
-      console.error(`${name} search failed:`, reason);
-      problems.push(reason);
+      const reason = answer.reason || {};
+      console.error(reason.stillComing ? `${name} is still searching (it continues in the background)` : `${name} search failed: ${reason.message}`);
+      problems.push(problemMessage(SOURCES[i], answer.reason));
     }
   });
 
-  if (undated > 0) {
+  if (includeUndated && undatedShown > 0) {
+    const some = undatedShown < undated ? `${undatedShown.toLocaleString()} of the ${undated.toLocaleString()}` : undatedShown.toLocaleString();
+    notes.push(`${some} result${undated === 1 ? "" : "s"} without a readable date ${undatedShown === 1 ? "is" : "are"} included.`);
+  } else if (undated > 0) {
     notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable date ${undated === 1 ? "was" : "were"} left out.`);
   }
 
@@ -765,7 +971,8 @@ async function searchAll(query, range) {
       ? item.description.slice(0, 700).replace(/\s+\S*$/, "") + "…"
       : item.description,
   }));
-  return { results, counts, problems, notes, period };
+  // sources: every archive that was asked, so the page can name them.
+  return { results, counts, problems, notes, period, sources: SOURCES.map((s) => s.name) };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
@@ -778,44 +985,219 @@ function readYear(text) {
   return { year };
 }
 
+// The search settings from a web address (/api/search and /api/search-status
+// read them the same way, so the progress line matches the search).
+// Returns { query, range, includeUndated } or { error }.
+function readSearchRequest(url) {
+  const query = (url.searchParams.get("q") || "").trim().replace(/\s+/g, " ");
+  if (!query) return { error: "Type something to search for." };
+
+  const from = readYear(url.searchParams.get("from"));
+  const to = readYear(url.searchParams.get("to"));
+  if (from.error || to.error) return { error: from.error || to.error };
+  if (from.year && to.year && from.year > to.year) {
+    return { error: "The \"From\" year is after the \"To\" year." };
+  }
+  return {
+    query,
+    range: { from: from.year, to: to.year },
+    includeUndated: url.searchParams.get("undated") === "1",
+  };
+}
+
+// ---------- A fair share for every visitor ----------
+// Each visitor (by internet address) may run this many searches in this many
+// minutes. It stops one person or program from using up the archives'
+// patience for everyone. Kept in memory, so it resets when the server restarts.
+const SEARCH_LIMIT = 30;
+const SEARCH_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const recentSearches = new Map(); // visitor address -> times (ms) of their recent searches
+
+// The visitor's internet address. On a hosting service, every request seems
+// to come from the host's own "proxy" machine; set TRUST_PROXY=1 there, and
+// the visitor's address is read from the note the proxy adds (the last entry
+// of X-Forwarded-For, the one visitors can't fake).
+function visitorAddress(req) {
+  if (process.env.TRUST_PROXY === "1") {
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((a) => a.trim()).filter(Boolean);
+    if (forwarded.length) return forwarded[forwarded.length - 1];
+  }
+  return req.socket.remoteAddress || "unknown";
+}
+
+// Counts this search, unless the visitor is already over the limit.
+// Returns true when they are over it.
+function overSearchLimit(address) {
+  const now = Date.now();
+  const times = (recentSearches.get(address) || []).filter((t) => now - t < SEARCH_LIMIT_WINDOW_MS);
+  const over = times.length >= SEARCH_LIMIT;
+  if (!over) times.push(now);
+  recentSearches.set(address, times);
+  return over;
+}
+
+// Now and then, forget visitors who haven't searched lately, so the list
+// doesn't keep growing. (unref: this timer alone doesn't keep the server running.)
+setInterval(() => {
+  const now = Date.now();
+  for (const [address, times] of recentSearches) {
+    if (!times.some((t) => now - t < SEARCH_LIMIT_WINDOW_MS)) recentSearches.delete(address);
+  }
+}, SEARCH_LIMIT_WINDOW_MS).unref();
+
+// ---------- Files in public/ ----------
+
+const PUBLIC_DIR = path.join(__dirname, "public");
+// Only these kinds of files are shown, each labeled so browsers read it correctly.
+const CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
+};
+
+// The file in public/ that a web address asks for, or null if it isn't one
+// we'd show. Addresses like "/../.env" try to reach files outside public/;
+// those (and hidden files like .DS_Store) are refused.
+function publicFilePath(pathname) {
+  let name;
+  try {
+    name = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
+  } catch {
+    return null; // a garbled address
+  }
+  if (name.includes("\0")) return null;
+  const file = path.resolve(PUBLIC_DIR, "." + name);
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return null;
+  if (path.basename(file).startsWith(".")) return null;
+  if (!CONTENT_TYPES[path.extname(file).toLowerCase()]) return null;
+  return file;
+}
+
+async function sendPublicFile(res, pathname) {
+  const file = publicFilePath(pathname);
+  if (file) {
+    try {
+      const body = await fs.promises.readFile(file);
+      res.writeHead(200, { "Content-Type": CONTENT_TYPES[path.extname(file).toLowerCase()] });
+      return res.end(body);
+    } catch {
+      // No such file (or it's a folder): fall through to "not found".
+    }
+  }
+  return sendNotFound(res);
+}
+
+// Our "page not found" page, or plain text if it's missing.
+async function sendNotFound(res) {
+  try {
+    const page = await fs.promises.readFile(path.join(PUBLIC_DIR, "404.html"));
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(page);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  }
+}
+
 // ---------- The web server itself ----------
+
+// Sent with every answer. They tell browsers to run only our own page's code
+// and to load things only from this site, except images (thumbnails come
+// from many archives' servers); not to let other sites show our page inside
+// theirs; not to guess file types; and, when a visitor follows a link to an
+// archive, to tell it only which site they came from, not their search words.
+const SECURITY_HEADERS = {
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "img-src * data:",
+    "script-src 'self' 'unsafe-inline'", // our page's code is written inside index.html
+    "style-src 'self' 'unsafe-inline'",
+    "connect-src 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
 
 function sendJson(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
 }
 
+// The page asking for search results
+async function handleSearch(req, res, url) {
+  const request = readSearchRequest(url);
+  if (request.error) return sendJson(res, 400, { error: request.error });
+
+  if (overSearchLimit(visitorAddress(req))) {
+    res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
+    return sendJson(res, 429, {
+      error: "You've run a lot of searches in a short time. Please wait a few minutes, then search again.",
+    });
+  }
+
+  const combined = await searchAll(request.query, request.range, request.includeUndated);
+  if (combined.problems.length === SOURCES.length) {
+    return sendJson(res, 502, { error: combined.problems.join(" "), sources: combined.sources });
+  }
+  return sendJson(res, 200, combined);
+}
+
+// The page asking how a search is going, for its progress line. Cheap: it
+// only looks at what the server already knows and never asks an archive,
+// so it doesn't count toward the search limit.
+function handleSearchStatus(res, url) {
+  const request = readSearchRequest(url);
+  if (request.error) return sendJson(res, 400, { error: request.error });
+  const sources = SOURCES.map((source) => ({
+    name: source.name,
+    ...searchProgress(searchKey(source, request.query, request.range)),
+  }));
+  return sendJson(res, 200, { sources });
+}
+
+async function handleRequest(req, res) {
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    return sendNotFound(res); // an address we can't read
+  }
+  if (url.pathname === "/api/search") return handleSearch(req, res, url);
+  if (url.pathname === "/api/search-status") return handleSearchStatus(res, url);
+  if (url.pathname.startsWith("/api/")) return sendJson(res, 404, { error: "Not found." });
+  return sendPublicFile(res, url.pathname); // the search page and other files in public/
+}
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://localhost:${PORT}`);
-
-  // The page asking for search results
-  if (url.pathname === "/api/search") {
-    const query = (url.searchParams.get("q") || "").trim();
-    if (!query) return sendJson(res, 400, { error: "Type something to search for." });
-
-    const from = readYear(url.searchParams.get("from"));
-    const to = readYear(url.searchParams.get("to"));
-    if (from.error || to.error) return sendJson(res, 400, { error: from.error || to.error });
-    if (from.year && to.year && from.year > to.year) {
-      return sendJson(res, 400, { error: "The \"From\" year is after the \"To\" year." });
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+  try {
+    await handleRequest(req, res);
+  } catch (err) {
+    // Something we didn't expect: answer politely instead of crashing the site.
+    console.error("Unexpected error:", err);
+    if (res.headersSent) return res.end();
+    if (String(req.url).startsWith("/api/")) {
+      return sendJson(res, 500, { error: "Something went wrong on our side. Please try the search again in a moment." });
     }
-
-    const combined = await searchAll(query, { from: from.year, to: to.year });
-    if (combined.problems.length === SOURCES.length) {
-      return sendJson(res, 502, { error: combined.problems.join(" ") });
-    }
-    return sendJson(res, 200, combined);
+    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Something went wrong on our side. Please try again in a moment.");
   }
+});
 
-  // Anything else: show the search page
-  if (url.pathname === "/" || url.pathname === "/index.html") {
-    const page = fs.readFileSync(path.join(__dirname, "public", "index.html"));
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    return res.end(page);
-  }
-
-  res.writeHead(404, { "Content-Type": "text/plain" });
-  res.end("Not found");
+// A last safety net: a stray error in background work is logged, not allowed
+// to stop the whole site.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unexpected error in background work:", reason);
 });
 
 // Stop early with a clear message if the key hasn't been added yet.
