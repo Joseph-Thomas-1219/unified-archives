@@ -430,13 +430,17 @@ function cleanLocItem(r) {
     creators: tidyCreators(r.contributor),
     citationCreators: citationCreators(r.contributor),
     places: textList(r.location).slice(0, 2).map((p) => titleCase(p)),
-    collection: (() => {
-      const name = (r.partof || []).find(
-        (p) => typeof p === "string" && p.includes("collection") && !p.includes("division")
-      );
-      return name ? titleCase(name) : null;
-    })(),
+    collection: locCollection(r),
   };
+}
+
+// The collection an item belongs to, from the Library's "partof" list
+// (which mixes divisions and collections): "look collection" -> "Look Collection".
+function locCollection(r) {
+  const name = (r.partof || []).find(
+    (p) => typeof p === "string" && p.includes("collection") && !p.includes("division")
+  );
+  return name ? titleCase(name) : null;
 }
 
 async function searchLoc(query, range) {
@@ -523,6 +527,26 @@ function europeanaPlaces(item) {
   return [...new Set(textList(pick))].slice(0, 2);
 }
 
+// Europeana also repeats each subject heading in up to 27 languages
+// ("Postkarte, Fotografie, Revolution, Vykort, Fotografi, ..."). Its
+// edmConceptPrefLabelLangAware field sorts them by language, e.g.
+// { en: ["Postcard", "Photograph"], sv: ["Vykort", "Fotografi"], ... }.
+// We show one language: English, Spanish, or the record's own language.
+// Some headings exist only in the record's own language (a Spanish record had
+// "México-Historia-1810-1821" only under "es"), so if one of those lists is
+// longer, it wins; on a tie, English comes first, then Spanish.
+// Records without that field keep their plain labels.
+function europeanaSubjects(item) {
+  const byLanguage = item.edmConceptPrefLabelLangAware || {};
+  const ownLanguage = first(item.language);
+  const choices = ["en", "es", ownLanguage, "def"]
+    .map((code) => [...new Set(textList(byLanguage[code]))])
+    .filter((labels) => labels.length > 0);
+  if (choices.length === 0) return [...new Set(textList(item.edmConceptLabel))];
+  // The longest list; on a tie the earlier one (English before Spanish ...).
+  return choices.reduce((best, labels) => (labels.length > best.length ? labels : best));
+}
+
 function cleanEuropeanaItem(item) {
   const rights = first(item.rights) || null;
   return {
@@ -536,9 +560,8 @@ function cleanEuropeanaItem(item) {
     // Link to the holding institution's own page; Europeana's page if there isn't one.
     link: safeLink(item.edmIsShownAt) || europeanaPage(item.guid),
     source: "Europeana",
-    // Used to rank results (relevance.js). Europeana's subject labels are
-    // often in the holding institution's language (Swedish, German, ...).
-    subjects: textList(item.edmConceptLabel),
+    // Used to rank results (relevance.js) and shown in the details panel.
+    subjects: europeanaSubjects(item),
     description: textList(item.dcDescription).join(" "),
     formats: [],
     creator: textList(item.dcCreator).join("; "),
@@ -646,43 +669,84 @@ const SOURCES = [
   return true;
 });
 
-// Group near-duplicates: results from the same institution with the same
-// title (ignoring brackets, punctuation, capitals, numbers and month names)
-// become one card. Examples:
-//   13 frames titled "[Image from LOOK - Job 70-5607 titled Black Panthers]"
-//   44 monthly logs titled "Volador (SS-490) - July 1968", "... - June 1966", ...
-// each show as one card with "+ N similar items".
-const MONTHS =
-  /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b/g;
+// Group near-duplicates. Results from the same institution become one card when:
+//   - they have the same title, ignoring brackets, punctuation, capitals,
+//     numbers and dates. Examples:
+//       13 frames titled "[Image from LOOK - Job 70-5607 titled Black Panthers]"
+//       44 monthly logs titled "Volador (SS-490) - July 1968", "... - June 1966", ...
+//   - or they are the same type and share the exact same day-level date, like
+//     "1913-02-09–1913-02-19". One museum's photos from a single trip often
+//     have titles that are shuffled keyword lists ("soldater, revolution,
+//     kanoner, fotografi" / "revolution, interiör, fotografi"), so their
+//     titles never match, but their date does.
+// Each group shows as one card with "+ N similar items".
+
+// Month names are removed only next to a number ("May 1967", "3 March",
+// "Sept 5"), so words like "may", "march" or "dec" elsewhere in a title stay.
+const MONTH_NAMES =
+  "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec";
+const MONTHS = new RegExp(`\\b(?:${MONTH_NAMES})\\b(?= \\d)|(?<=\\d )\\b(?:${MONTH_NAMES})\\b`, "g");
 
 function groupingTitle(title) {
   return title
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ") // punctuation and brackets -> spaces
+    .replace(/[^\p{L}\p{N}]+/gu, " ") // punctuation and brackets -> one space
     .replace(MONTHS, " ")
     .replace(/\p{N}+/gu, " ") // numbers (dates, issue and frame numbers)
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function groupSimilar(results, source, query) {
-  const groups = new Map();
-  for (const item of results) {
-    const key = `${groupingTitle(item.title)}|${item.institution}`;
-    if (groups.has(key)) {
-      groups.get(key).similarCount += 1;
-    } else {
-      // The archive's highest-ranked item stands in for the group.
-      groups.set(key, {
-        ...item,
-        similarCount: 0,
-        // Search the archive for the user's words plus the title minus dates/numbers,
-        // so the link finds the whole group (e.g. the newspaper's matching issues).
-        similarLink: source.siteSearch + encodeURIComponent(`${query} ${groupingTitle(item.title)}`),
-      });
-    }
+// Is this date more exact than a year? "1913-02-09", "1967-05",
+// "1913-02-09–1913-02-19" or "May 3, 1967" are; "1970", "1934–1935" and
+// "ca. 1920" are not. Many different photos share a year, so only
+// day- or month-level dates are used for grouping.
+function hasDayOrMonth(date) {
+  if (typeof date !== "string") return false;
+  const isoDay = /\b\d{4}-\d{2}(-\d{2})?\b/; // 1913-02 or 1913-02-09
+  const slashDay = /\b\d{4}\/\d{2}\/\d{2}\b/; // 1969/06/16
+  const monthName = new RegExp(`\\b(?:${MONTH_NAMES})\\b`, "i"); // May 3, 1967
+  return isoDay.test(date) || slashDay.test(date) || monthName.test(date);
+}
+
+// The ways an item can match a group (see above). Titles with nothing left
+// after removing numbers and dates ("1913", "[12-3]") get no title key, so
+// they are never grouped by title.
+function groupingKeys(item) {
+  const keys = [];
+  const title = groupingTitle(item.title);
+  if (title) keys.push(`title|${title}|${item.institution}`);
+  // Different newspapers printed on the same day are different sources, so
+  // newspapers are only grouped by title (their pages share one).
+  if (hasDayOrMonth(item.date) && item.type !== "Newspaper") {
+    keys.push(`date|${item.date}|${item.type}|${item.institution}`);
   }
-  return [...groups.values()];
+  return keys;
+}
+
+function groupSimilar(results, source, query) {
+  const groups = []; // in order of their best card
+  const groupByKey = new Map();
+  for (const item of results) {
+    const keys = groupingKeys(item);
+    const match = keys.map((key) => groupByKey.get(key)).find(Boolean);
+    if (match) {
+      match.similarCount += 1;
+      for (const key of keys) if (!groupByKey.has(key)) groupByKey.set(key, match);
+      continue;
+    }
+    // The archive's highest-ranked item stands in for the group.
+    const group = {
+      ...item,
+      similarCount: 0,
+      // Search the archive for the user's words plus the title minus dates/numbers,
+      // so the link finds the whole group (e.g. the newspaper's matching issues).
+      similarLink: source.siteSearch + encodeURIComponent(`${query} ${groupingTitle(item.title)}`),
+    };
+    groups.push(group);
+    for (const key of keys) groupByKey.set(key, group);
+  }
+  return groups;
 }
 
 // Ask one archive, using the cache when we can.

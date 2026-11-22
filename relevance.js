@@ -39,8 +39,12 @@ const WEIGHTS = {
 
 // How far outside the core period (in years) a date can be before it counts as "outside".
 const PERIOD_MARGIN_YEARS = 15;
-// At most this many of the top 10 cards may come from one institution.
-const TOP_10_PER_INSTITUTION = 3;
+// At most this many cards from one institution in each block of BLOCK_SIZE
+// cards, for the first INSTITUTION_CAP_BLOCKS blocks (cards 1-50). See
+// limitPerInstitution.
+const PER_INSTITUTION_PER_BLOCK = 3;
+const BLOCK_SIZE = 10;
+const INSTITUTION_CAP_BLOCKS = 5;
 // Every archive gets at least this many cards in the first round, even if it
 // has no strong matches (e.g. Danish photos titled "Kvindetog" for
 // "suffrage parade"), so no archive disappears from the top of the list.
@@ -103,8 +107,11 @@ const PERIOD_TYPES = new Set(["Image", "Manuscript", "Newspaper", "Periodical", 
 // ---------- Turning text into comparable words ----------
 
 // Lowercase and remove accents, so "Revolución" matches "revolucion".
+// "NFD" splits "ó" into "o" plus a separate accent mark; the accent marks
+// all sit in the Unicode block U+0300 to U+036F, so removing that block
+// leaves the plain letters.
 function plain(text) {
-  return String(text).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
 // Simplify plurals so singular and plural match: panthers -> panther,
@@ -134,10 +141,16 @@ function containsPhrase(list, phrase) {
 // Splits a search into its topic words and any kinds of material it asks for.
 //   "gold rush letters" -> topic ["gold", "rush"], genres [letters]
 function readSearch(query) {
-  const all = words(query).filter((w) => !SKIP_WORDS.has(w));
+  const raw = words(query);
+  // A search made only of common words ("the", "de la") keeps them, so
+  // there is still something to match.
+  const kept = raw.filter((w) => !SKIP_WORDS.has(w));
+  const all = kept.length ? kept : raw;
   const topic = all.filter((w) => !GENRE_WORDS.has(w));
   const genres = GENRES.filter((g) => g.words.some((w) => all.includes(w)));
   // A search that is ONLY a kind of material ("letters") is its own topic.
+  // A search with no words at all ("!!!") has an empty topic; scoreResult
+  // handles that.
   return { topic: topic.length ? topic : all, genres };
 }
 
@@ -160,7 +173,11 @@ function scoreResult(item, search, position, listLength) {
   const inSubjects = subjectWordLists.some((list) => containsPhrase(list, search.topic));
   const inTitle = containsPhrase(titleWords, search.topic);
   const inDescription = containsPhrase(descriptionWords, search.topic);
-  const coverage = search.topic.filter((w) => everything.has(w)).length / search.topic.length;
+  // Share of search words found (0 to 1). With no search words at all, 0,
+  // so the score stays a number and sorting still works.
+  const coverage = search.topic.length
+    ? search.topic.filter((w) => everything.has(w)).length / search.topic.length
+    : 0;
 
   let score = 0;
   if (inSubjects) score += WEIGHTS.phraseInSubjects;
@@ -237,20 +254,24 @@ function applyPeriod(items, range) {
 // turns across archives:
 //   1. strong matches, plus each archive's best partial matches if it has
 //      fewer than FAIR_SHARE strong ones (so every archive shows up near the top)
-//   2. the rest of the partial matches
+//   2. the rest of the partial matches, led by any strong matches that lost
+//      so many points (e.g. a 2019 article for "mexican revolution", far
+//      outside the period) that they score below FAIR_SHARE_MIN_SCORE
 //   3. results that match none of your words
 // Nothing is removed.
 function mergeFairly(lists, takeTurns) {
   const rounds = [[], [], []];
   for (const list of lists) {
-    const strong = list.filter((item) => item.tier === "strong");
+    const isHighEnough = (item) => item.score >= FAIR_SHARE_MIN_SCORE;
+    const strong = list.filter((item) => item.tier === "strong" && isHighEnough(item));
+    const lowStrong = list.filter((item) => item.tier === "strong" && !isHighEnough(item));
     const other = list.filter((item) => item.tier === "other");
     const weak = list.filter((item) => item.tier === "weak");
     const promoted = other
-      .filter((item) => item.score >= FAIR_SHARE_MIN_SCORE)
+      .filter(isHighEnough)
       .slice(0, Math.max(0, FAIR_SHARE - strong.length));
     rounds[0].push([...strong, ...promoted]);
-    rounds[1].push(other.filter((item) => !promoted.includes(item)));
+    rounds[1].push([...lowStrong, ...other.filter((item) => !promoted.includes(item))]);
     rounds[2].push(weak);
   }
   return limitPerInstitution(mixFormats(rounds.flatMap((round) => takeTurns(round))));
@@ -279,23 +300,54 @@ function mixFormats(list) {
   return result;
 }
 
-// Variety at the top: if one institution already has 3 of the top 10, its
-// next cards wait until after the top 10.
+// Variety by institution: the list is read in blocks of up to 10 cards, up
+// to card 50. Once one institution has 3 strong matches in a block, its
+// next strong matches wait and are placed after that block, ahead of the
+// cards that come after them. Without this, one museum's dozens of
+// near-identical photos could fill the second and third pages.
+// Only strong matches are held back, and only other strong matches may move
+// ahead of them: the cap is for variety among good matches, so it never puts
+// a poorer match above a good one. (A block ends early when the next card
+// is a poorer match and something is waiting.) Nothing is removed, and cards
+// with no institution are never held back.
 function limitPerInstitution(list) {
-  const top = [];
+  let pending = [...list];
+  const result = [];
+  while (result.length < INSTITUTION_CAP_BLOCKS * BLOCK_SIZE && pending.length) {
+    const { taken, waiting } = fillBlock(pending);
+    result.push(...taken);
+    pending = waiting; // waiting cards keep their order and go first next time
+  }
+  return [...result, ...pending];
+}
+
+// Takes up to BLOCK_SIZE cards for one block, in order, holding back strong
+// matches from an institution that already has its share in this block.
+// Always takes at least the first card, so limitPerInstitution always finishes.
+function fillBlock(pending) {
+  const taken = [];
   const waiting = [];
   const counts = {};
-  for (const item of list) {
-    const name = item.institution || "";
-    if (top.length < 10 && (counts[name] || 0) >= TOP_10_PER_INSTITUTION) {
+  let finished = false;
+  for (const item of pending) {
+    const name = item.institution;
+    const strong = item.tier === "strong";
+    const full = taken.length >= BLOCK_SIZE;
+    const poorerThanWaiting = !strong && waiting.length > 0;
+    if (finished || full || poorerThanWaiting) {
+      finished = true;
+      waiting.push(item); // the block is finished; the rest keep their order
+      continue;
+    }
+    const overCap = strong && name && (counts[name] || 0) >= PER_INSTITUTION_PER_BLOCK;
+    if (overCap) {
       waiting.push(item);
       continue;
     }
-    if (top.length < 10) counts[name] = (counts[name] || 0) + 1;
-    top.push(item);
+    if (strong && name) counts[name] = (counts[name] || 0) + 1;
+    taken.push(item);
   }
-  // Put the waiting cards right after the top 10, in their original order.
-  return [...top.slice(0, 10), ...waiting, ...top.slice(10)];
+  return { taken, waiting };
 }
 
 // Sort one archive's list: strong matches first, then by points.
@@ -304,4 +356,4 @@ function sortByScore(list) {
   return [...list].sort((a, b) => tierOrder[a.tier] - tierOrder[b.tier] || b.score - a.score);
 }
 
-module.exports = { readSearch, scoreResult, applyPeriod, sortByScore, mergeFairly, WEIGHTS };
+module.exports = { readSearch, scoreResult, applyPeriod, sortByScore, mergeFairly, limitPerInstitution, WEIGHTS };
