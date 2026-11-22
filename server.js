@@ -13,7 +13,7 @@ const path = require("path");
 const { yearRange, fitsRange } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
 const RESULTS_PER_SOURCE = 50; // extra, since near-duplicates get grouped into one card
 const TIMEOUT_MS = 30000; // give up on DPLA after 30 seconds (it usually answers in 1-2)
@@ -824,8 +824,8 @@ if (!DPLA_KEY || DPLA_KEY === "paste-your-key-here") {
   process.exit(1);
 }
 
-// "127.0.0.1" means only your own computer can open the site for now.
-server.listen(PORT, "127.0.0.1", () => {
+// "127.0.0.1" means only your own computer can open the site. A host sets HOST=0.0.0.0.
+server.listen(PORT, process.env.HOST || "127.0.0.1", () => {
   console.log(`\nSearch site running. Open http://localhost:${PORT} in your browser.`);
   console.log("Press Control + C here to stop it.\n");
 });

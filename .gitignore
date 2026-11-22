@@ -4,3 +4,6 @@
 # Installed add-ons (we have none yet) and Mac clutter
 node_modules/
 .DS_Store
+
+# Separate working copies made for Claude agents
+.claude/worktrees/
