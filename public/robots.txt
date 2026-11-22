@@ -1,0 +1,4 @@
+# Search engines are welcome to list the site's pages, but not to run
+# searches through it: each search asks the archives, and they limit traffic.
+User-agent: *
+Disallow: /api/
