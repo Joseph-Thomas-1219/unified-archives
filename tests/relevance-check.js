@@ -5,6 +5,8 @@
 //
 // Usage:   node tests/relevance-check.js before
 //          node tests/relevance-check.js after
+//          SITE=http://localhost:3102 node tests/relevance-check.js after
+//            (to check a copy of the site running on another port)
 // Output:  tests/results/before.txt (or after.txt)
 //
 // This is not part of the website; it only asks the site for results, like the
@@ -13,7 +15,8 @@
 const fs = require("fs");
 const path = require("path");
 
-const SITE = "http://localhost:3000";
+// The site to ask; http://localhost:3000 unless SITE is set.
+const SITE = process.env.SITE || "http://localhost:3000";
 const TOP = 15;
 
 // The test searches from prompts/improve-relevance.md, and what good results look like.
