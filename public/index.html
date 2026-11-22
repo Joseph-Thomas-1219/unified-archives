@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Unified Archives</title>
+  <link rel="icon" href="/favicon.svg">
   <style>
     :root {
       --bg: #faf8f4;
@@ -28,14 +29,38 @@
       border: 1px solid var(--border); border-radius: 6px;
     }
     input[type="search"] { flex: 1 1 240px; min-width: 0; }
-    .years { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 0.95rem; }
+    .years { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 0.95rem; }
     .years label { display: flex; gap: 6px; align-items: center; }
-    .years input { width: 5.5em; }
+    .years input[type="number"] { width: 5.5em; }
+    .years label.undated-choice { font-size: 0.88rem; }
+    .years label.undated-choice:has(input:disabled) { opacity: 0.6; }
     button {
       padding: 10px 18px; font-size: 1rem; border: 0; border-radius: 6px;
       background: var(--accent); color: #fff; cursor: pointer;
     }
-    #status { margin: 20px 0 12px; color: var(--muted); }
+    a { color: var(--accent); }
+
+    /* ---------- Keyboard and screen-reader helpers ---------- */
+    /* A clear outline on whatever the keyboard is on (Tab key). */
+    a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+      outline: 3px solid var(--accent); outline-offset: 2px;
+    }
+    /* Read by screen readers but not shown on screen. */
+    .visually-hidden {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+    }
+    /* "Skip to results": hidden until the Tab key reaches it. */
+    .skip-link { position: absolute; left: 16px; top: -100px; z-index: 100; padding: 8px 12px;
+      background: var(--card); border: 2px solid var(--accent); border-radius: 6px; font-family: system-ui, sans-serif; }
+    .skip-link:focus { top: 12px; }
+
+    #status { margin: 20px 0 8px; color: var(--muted); }
+    #status .waiting { white-space: nowrap; }
+    .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 system-ui, sans-serif; color: var(--muted); }
+    .search-notes p:last-child { margin-bottom: 14px; }
+    .search-notes .see-all a { white-space: nowrap; }
+    #results-area:focus { outline: none; }
     .result {
       display: flex; gap: 16px; padding: 16px; margin-bottom: 12px;
       background: var(--card); border: 1px solid var(--border); border-radius: 8px;
@@ -61,6 +86,12 @@
 
     /* ---------- Save and Cite ---------- */
     .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .top-links { display: flex; align-items: center; gap: 14px; margin: 4px 0; font: 0.9rem system-ui, sans-serif; }
+    /* Narrow phones: a smaller picture leaves more room for the title. */
+    @media (max-width: 420px) {
+      .result { gap: 12px; padding: 14px 12px; }
+      .thumb { width: 64px; height: 64px; }
+    }
     button#saved-button {
       padding: 6px 12px; font: 600 0.9rem system-ui, sans-serif;
       color: var(--accent); background: var(--card); border: 1px solid var(--border); border-radius: 999px;
@@ -95,10 +126,15 @@
     .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem system-ui, sans-serif; }
     button.quiet { color: var(--accent); background: var(--bg); border: 1px solid var(--border); }
 
-    /* ---------- Result details: a panel that floats just below the card ---------- */
-    .result { position: relative; }
-    .result .text { flex: 1 1 auto; }
+    /* ---------- Result details ----------
+       Two ways to show them, so they never cover another result:
+       - wide screens with a mouse: in a side column beside the results
+       - phones, tablets and narrower windows: inside the card itself,
+         pushing the cards below it down. */
+    .result { flex-wrap: wrap; }
+    .result .text { flex: 1 1 0; } /* "0" so the text never wraps under the picture */
     #cards-hint { margin: 0 0 10px; font: 0.85rem system-ui, sans-serif; color: var(--muted); }
+    .result .date-raw { border-bottom: 1px dotted var(--muted); cursor: help; }
     /* The "Details ▾" button on the right side of each card. */
     button.details-toggle {
       flex: 0 0 auto; align-self: center; display: flex; flex-direction: column; align-items: center;
@@ -109,15 +145,34 @@
     button.details-toggle .chevron { font-size: 1.1rem; line-height: 1; transition: transform 0.15s; }
     .result:hover button.details-toggle, button.details-toggle:focus-visible { background: #f3e9e1; }
     .result.open button.details-toggle .chevron { transform: rotate(180deg); }
-    .result.open { border-color: var(--accent); border-radius: 8px 8px 0 0; }
-    .details {
-      position: absolute; left: -1px; right: -1px; top: calc(100% - 1px); z-index: 10;
-      padding: 12px 16px 14px; background: var(--card);
-      border: 1px solid var(--accent); border-top: 1px dashed var(--border); border-radius: 0 0 8px 8px;
-      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.12);
-      font-size: 0.92rem; overflow-wrap: anywhere;
+    .result.open { border-color: var(--accent); }
+    /* Inside the card: takes a full row of its own under the card's text. */
+    .result > .details {
+      flex: 1 1 100%; min-width: 0; padding-top: 12px; border-top: 1px dashed var(--border);
     }
+    .details { font-size: 0.92rem; overflow-wrap: anywhere; }
     .details[hidden] { display: none; }
+    .details .raw { color: var(--muted); font-size: 0.85rem; }
+
+    /* The side column (wide screens with a mouse only; see the @media rule below). */
+    #side-details { display: none; }
+    .side-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .side-head h2 {
+      margin: 0; font: 600 0.75rem system-ui, sans-serif; letter-spacing: 0.04em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .side-title { margin: 0 0 10px; font-weight: bold; overflow-wrap: anywhere; }
+    .side-empty { margin: 0; color: var(--muted); font: 0.88rem/1.45 system-ui, sans-serif; }
+    @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
+      main { max-width: 1160px; }
+      .layout.with-side { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+      .layout.with-side #side-details {
+        display: block; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto;
+        margin-top: 20px; padding: 14px 16px; background: var(--card);
+        border: 1px solid var(--border); border-radius: 8px;
+      }
+      .layout.with-side #side-details.showing { border-color: var(--accent); }
+    }
     .details p { margin: 0 0 8px; }
     .details .facts { color: var(--muted); font-size: 0.88rem; }
     .details .desc { line-height: 1.45; }
@@ -189,30 +244,52 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#results-area">Skip to results</a>
   <main>
     <div class="topbar">
       <h1>Unified Archives</h1>
-      <button type="button" id="saved-button" aria-haspopup="dialog">★ Saved (0)</button>
+      <div class="top-links">
+        <a href="/about.html">About this site</a>
+        <button type="button" id="saved-button" aria-haspopup="dialog">★ Saved (0)</button>
+      </div>
     </div>
     <p class="tagline">Search digitized primary sources. Every result links back to the original record.</p>
 
-    <form id="search-form">
-      <input type="search" id="query" placeholder="Try: volador, suffrage, Gold Rush letters" required>
+    <form id="search-form" role="search">
+      <label for="query" class="visually-hidden">Search words</label>
+      <input type="search" id="query" name="q" placeholder="Try: volador, suffrage, Gold Rush letters" required>
       <div class="years">
         <label>From <input type="number" id="from" min="1000" max="2100" placeholder="year"></label>
         <label>To <input type="number" id="to" min="1000" max="2100" placeholder="year"></label>
+        <label class="undated-choice" title="Only used when you set a From or To year">
+          <input type="checkbox" id="undated" disabled> Include undated results
+        </label>
       </div>
       <button type="submit">Search</button>
     </form>
 
-    <p id="status"></p>
-    <details class="overview" id="overview" hidden>
-      <summary>Narrow these results</summary>
-      <p class="hint" id="overview-hint"></p>
-      <div id="facets"></div>
-    </details>
-    <p id="cards-hint" hidden></p>
-    <div id="results"></div>
+    <div class="layout" id="layout">
+      <div id="results-area" tabindex="-1">
+        <!-- role="status": screen readers announce changes here without moving focus. -->
+        <p id="status" role="status" aria-live="polite"></p>
+        <div class="search-notes" id="search-notes"></div>
+        <details class="overview" id="overview" hidden>
+          <summary>Narrow these results</summary>
+          <p class="hint" id="overview-hint"></p>
+          <div id="facets"></div>
+        </details>
+        <p id="cards-hint" hidden></p>
+        <div id="results"></div>
+      </div>
+      <!-- Wide screens with a mouse: a result's details appear here, beside the list. -->
+      <aside id="side-details" tabindex="-1" aria-labelledby="side-heading" hidden>
+        <div class="side-head">
+          <h2 id="side-heading">Details</h2>
+          <button type="button" class="action" id="side-close" hidden>Close</button>
+        </div>
+        <div id="side-body"></div>
+      </aside>
+    </div>
 
     <!-- The saved-sources window, opened by the "★ Saved" button. -->
     <dialog id="saved-dialog" aria-labelledby="saved-title">
@@ -231,10 +308,14 @@
     </dialog>
 
     <footer>
-      Results from the <a href="https://dp.la">Digital Public Library of America</a>,
-      the <a href="https://www.loc.gov">Library of Congress</a>,
-      and <a href="https://www.europeana.eu">Europeana</a>.
+      <!-- Filled in by the script: only the archives that were asked. -->
+      <span id="credits">
+        Results from the <a href="https://dp.la">Digital Public Library of America</a>,
+        the <a href="https://www.loc.gov">Library of Congress</a>,
+        and <a href="https://www.europeana.eu">Europeana</a>.
+      </span>
       This site does not host any documents; each record belongs to the institution listed.
+      <a href="/about.html">About this site</a>.
     </footer>
   </main>
 
@@ -243,15 +324,30 @@
     const inSentence = (source) => (source === "Library of Congress" ? "the Library of Congress" : source);
     const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana" };
 
+    // Each archive's own search page, for "See all on ..." links.
+    const ARCHIVES = [
+      { name: "DPLA", fullName: "Digital Public Library of America", home: "https://dp.la",
+        searchPage: (words) => "https://dp.la/search?q=" + encodeURIComponent(words) },
+      { name: "Library of Congress", fullName: "Library of Congress", home: "https://www.loc.gov",
+        searchPage: (words) => "https://www.loc.gov/search/?q=" + encodeURIComponent(words) },
+      { name: "Europeana", fullName: "Europeana", home: "https://www.europeana.eu",
+        searchPage: (words) => "https://www.europeana.eu/en/search?query=" + encodeURIComponent(words) },
+    ];
+
     const form = document.getElementById("search-form");
+    const queryBox = document.getElementById("query");
+    const fromBox = document.getElementById("from");
+    const toBox = document.getElementById("to");
+    const undatedBox = document.getElementById("undated");
     const statusLine = document.getElementById("status");
+    const searchNotes = document.getElementById("search-notes");
     const resultsBox = document.getElementById("results");
     const overview = document.getElementById("overview");
 
     // The latest search's results and the status text that goes with them.
     // Filtering only hides and shows these; it never searches again.
     let allResults = [];
-    let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped: 1,889 matches in DPLA, ..."
+    let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped. Matches: 1,889 in DPLA, ..."
     let noteText = "";
     let lastQuery = ""; // the words to highlight in descriptions
 
@@ -259,60 +355,289 @@
     // so there the Details button is the only way to open a card's details.
     const CAN_HOVER = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault(); // stop the page from reloading
-      const query = document.getElementById("query").value.trim();
-      const from = document.getElementById("from").value.trim();
-      const to = document.getElementById("to").value.trim();
-      if (!query) return;
+    // ---------- Searching ----------
 
-      statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
-      resultsBox.innerHTML = "";
-      overview.hidden = true;
-      document.getElementById("cards-hint").hidden = true;
+    // Every search gets a number. If an older, slower search answers after a
+    // newer one started, its answer is thrown away (and its request cancelled),
+    // so the page always shows the search you asked for last.
+    let searchNumber = 0;
+    let runningSearch = null; // the number of the search still waiting for an answer
+    let searchController = null; // lets us cancel the previous search's request
+
+    // "Include undated results" only means something once a year is typed.
+    function updateUndatedChoice() {
+      undatedBox.disabled = !fromBox.value.trim() && !toBox.value.trim();
+    }
+    fromBox.addEventListener("input", updateUndatedChoice);
+    toBox.addEventListener("input", updateUndatedChoice);
+
+    // The search as address-bar settings: q, from, to, undated.
+    function readForm() {
+      const params = new URLSearchParams();
+      params.set("q", queryBox.value.trim());
+      const from = fromBox.value.trim();
+      const to = toBox.value.trim();
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+      if ((from || to) && undatedBox.checked) params.set("undated", "1");
+      return params;
+    }
+
+    // The opposite: put settings from the address bar back into the form.
+    function fillForm(params) {
+      queryBox.value = params.get("q") || "";
+      fromBox.value = params.get("from") || "";
+      toBox.value = params.get("to") || "";
+      undatedBox.checked = params.get("undated") === "1";
+      updateUndatedChoice();
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault(); // stop the page from reloading
+      const params = readForm();
+      if (!params.get("q")) return;
+      // Put the search in the address bar, so it can be bookmarked, shared,
+      // and reached again with the Back button.
+      if ("?" + params !== location.search) history.pushState(null, "", "?" + params);
+      runSearch(params);
+    });
+
+    // Back and Forward buttons: show the search from that point in history.
+    window.addEventListener("popstate", () => startFromAddressBar());
+
+    // A link like ?q=suffrage&from=1910 fills in the form and searches.
+    let shownSearch = null; // the address-bar settings of the search on screen
+    function startFromAddressBar() {
+      const params = new URLSearchParams(location.search);
+      // Following "Skip to results" changes only the #part of the address;
+      // that shouldn't search again.
+      if (params.toString() === shownSearch) return;
+      fillForm(params);
+      if (params.get("q")) runSearch(params);
+      else clearPage();
+    }
+
+    // Back to the empty starting page (e.g. Back to before the first search).
+    function clearPage() {
+      shownSearch = "";
+      searchNumber += 1; // ignore any search still on its way
+      runningSearch = null;
+      if (searchController) searchController.abort();
       allResults = [];
       clearFilters();
+      closeDetails();
+      statusLine.textContent = "";
+      searchNotes.textContent = "";
+      resultsBox.textContent = "";
+      overview.hidden = true;
+      document.getElementById("cards-hint").hidden = true;
+      showSidePanel(false);
+      showCredits(null);
+      document.title = "Unified Archives";
+    }
+
+    async function runSearch(params) {
+      const myNumber = ++searchNumber;
+      if (searchController) searchController.abort(); // cancel the older search's request
+      searchController = new AbortController();
+      runningSearch = myNumber;
+      shownSearch = params.toString();
+
+      const query = params.get("q");
+      const from = params.get("from") || "";
+      const to = params.get("to") || "";
+      document.title = `${query} – Unified Archives`;
+
+      statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
+      searchNotes.textContent = "";
+      resultsBox.textContent = "";
+      overview.hidden = true;
+      document.getElementById("cards-hint").hidden = true;
+      closeDetails();
+      showSidePanel(false);
+      allResults = [];
+      clearFilters();
+      watchProgress(myNumber, params);
 
       // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
       const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
 
+      let data;
       try {
-        // Ask OUR server (not DPLA directly), so the key stays hidden.
-        const params = new URLSearchParams({ q: query });
-        if (from) params.set("from", from);
-        if (to) params.set("to", to);
-        const response = await fetch("/api/search?" + params);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Something went wrong.");
+        // Ask OUR server (not the archives directly), so the keys stay hidden.
+        data = await askServer("/api/search?" + params, searchController.signal);
+      } catch (err) {
+        if (myNumber !== searchNumber) return; // a newer search replaced this one
+        runningSearch = null;
+        statusLine.textContent = err.message;
+        return;
+      }
+      if (myNumber !== searchNumber) return; // a newer search replaced this one
+      runningSearch = null; // stops the progress line
 
-        // e.g. "192 matches in DPLA, 841 in the Library of Congress"
-        const countText = Object.entries(data.counts)
-          .map(([source, n], i) => `${n.toLocaleString()} ${i === 0 ? "matches " : ""}in ${inSentence(source)}`)
-          .join(", ");
-        const notes = [...data.notes, ...data.problems];
-        noteText = notes.length ? " Note: " + notes.join(" ") : "";
+      // The archives this search asked. Older servers don't send the list,
+      // so fall back to the archives that answered.
+      const asked = data.sources || Object.keys(data.counts || {});
+      showCredits(asked);
 
-        if (data.results.length === 0) {
-          statusLine.textContent = `No results found${rangeText}.` + noteText;
+      // e.g. "Matches: 192 in DPLA, 841 in the Library of Congress"
+      const countText = Object.entries(data.counts || {})
+        .map(([source, n]) => `${n.toLocaleString()} in ${inSentence(source)}`)
+        .join(", ");
+      const notes = [...(data.notes || []), ...(data.problems || [])];
+      noteText = notes.length ? " Note: " + notes.join(" ") : "";
+      showSearchNotes(query, Boolean(from || to), asked, data.period);
+
+      if (!data.results || data.results.length === 0) {
+        statusLine.textContent = `No results found${rangeText}.` + noteText;
+        return;
+      }
+      allResults = data.results;
+      lastQuery = query;
+      summaryText = `${rangeText}, with similar items grouped.` + (countText ? ` Matches: ${countText}.` : "");
+      document.getElementById("cards-hint").hidden = false;
+      showTip();
+      // Open the panel on wide screens; on phones it starts folded so results come first.
+      overview.open = window.innerWidth >= 600;
+      overview.hidden = false;
+      showSidePanel(true);
+      showResults();
+    }
+
+    // Fetch from our server and return the JSON, turning every kind of
+    // failure into a plain-English message (thrown as an Error).
+    async function askServer(url, signal) {
+      let response;
+      try {
+        response = await fetch(url, { signal });
+      } catch (err) {
+        if (err.name === "AbortError") throw err;
+        throw new Error("Couldn't reach the search service. Check your internet connection, then try again.");
+      }
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null; // not JSON: an error page from the host, a timeout, etc.
+      }
+      if (response.ok && data) return data;
+      if (data && data.error) throw new Error(data.error);
+      if (response.status === 429) {
+        throw new Error("Too many searches at once right now. Please wait a minute, then try again.");
+      }
+      throw new Error("Something went wrong with the search service. Please try again in a minute.");
+    }
+
+    // ---------- The progress line while a search runs ----------
+    // Asks the server every 1.5 seconds how each archive is doing, e.g.
+    // "Searching… DPLA: ready · Library of Congress: still searching (18 s)".
+    // Results still appear all together when every archive has answered, so
+    // no archive gets a head start at the top of the list.
+    const PROGRESS_WORDS = { searching: "still searching", ready: "ready", failed: "didn't answer" };
+
+    async function watchProgress(myNumber, params) {
+      const pieces = new Map(); // archive name -> its spans on the status line
+      while (true) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (runningSearch !== myNumber) return; // the search has finished (or was replaced)
+        let sources;
+        try {
+          const response = await fetch("/api/search-status?" + params);
+          if (!response.ok) return; // no progress reports here: keep the plain "Searching…" text
+          sources = (await response.json()).sources;
+        } catch {
           return;
         }
-        allResults = data.results;
-        lastQuery = query;
-        summaryText = `${rangeText}, with similar items grouped: ${countText}.`;
-        // One line telling people the details are there, worded for their device.
-        const hint = document.getElementById("cards-hint");
-        hint.textContent = CAN_HOVER
-          ? "Tip: rest your pointer on a result, or click Details ▾, to see its creator, description and subjects."
-          : "Tip: tap Details ▾ on a result to see its creator, description and subjects.";
-        hint.hidden = false;
-        // Open the panel on wide screens; on phones it starts folded so results come first.
-        overview.open = window.innerWidth >= 600;
-        overview.hidden = false;
-        showResults();
-      } catch (err) {
-        statusLine.textContent = "Error: " + err.message;
+        if (runningSearch !== myNumber || !Array.isArray(sources)) return;
+        showProgress(sources.filter((s) => s.state !== "idle"), pieces);
       }
-    });
+    }
+
+    function showProgress(sources, pieces) {
+      if (!sources.length) return;
+      // Build the line once, then change only the words that change. Screen
+      // readers announce each change, so the ticking seconds are hidden from them.
+      if (pieces.size !== sources.length || sources.some((s) => !pieces.has(s.name))) {
+        pieces.clear();
+        statusLine.textContent = "Searching… ";
+        sources.forEach((source, i) => {
+          const wrap = document.createElement("span");
+          wrap.className = "waiting";
+          const words = document.createElement("span");
+          const seconds = document.createElement("span");
+          seconds.setAttribute("aria-hidden", "true");
+          wrap.append(words, seconds);
+          statusLine.append(i ? " · " : "", wrap);
+          pieces.set(source.name, { words, seconds });
+        });
+      }
+      for (const source of sources) {
+        const { words, seconds } = pieces.get(source.name);
+        const text = `${source.name}: ${PROGRESS_WORDS[source.state] || source.state}`;
+        if (words.textContent !== text) words.textContent = text;
+        seconds.textContent = source.state === "searching" && source.seconds ? ` (${source.seconds} s)` : "";
+      }
+    }
+
+    // ---------- Notes under the status line ----------
+    // Honest about what the list is (the best of each archive's top 50),
+    // links to see everything on the archives' own sites, and the period
+    // the ranking leaned toward.
+    function showSearchNotes(query, hasDates, asked, period) {
+      searchNotes.textContent = "";
+      const addNote = () => {
+        const p = document.createElement("p");
+        searchNotes.appendChild(p);
+        return p;
+      };
+
+      const limits = addNote();
+      limits.textContent =
+        "This list holds the best matches from up to 50 results per archive, not everything the archives hold." +
+        (hasDates ? " With a date range, the site checks up to 2,000 DPLA matches and up to 500 Europeana matches for dates that fit." : "");
+
+      const archives = ARCHIVES.filter((a) => asked.includes(a.name));
+      if (archives.length) {
+        const seeAll = addNote();
+        seeAll.className = "see-all";
+        seeAll.append(hasDates ? "See all matches for these words (without your dates) on " : "See all matches for these words on ");
+        archives.forEach((archive, i) => {
+          if (i) seeAll.append(i === archives.length - 1 ? " or " : ", ");
+          const a = document.createElement("a");
+          a.href = archive.searchPage(query);
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = inSentence(archive.name);
+          seeAll.appendChild(a);
+        });
+        seeAll.append(".");
+      }
+
+      // Only when the site chose the period itself (no From/To typed).
+      if (period && !hasDates) {
+        const years = period.start === period.end ? `${period.start}` : `${period.start}–${period.end}`;
+        addNote().textContent =
+          `Ranked with emphasis on ${years}, where most close matches are dated. Set From/To to choose your own period.`;
+      }
+    }
+
+    // ---------- Footer credits: the archives this search asked ----------
+    // Before any search (asked = null), all three are listed.
+    function showCredits(asked) {
+      const credits = document.getElementById("credits");
+      const list = asked ? ARCHIVES.filter((a) => asked.includes(a.name)) : ARCHIVES;
+      if (!list.length) return;
+      credits.textContent = "Results from ";
+      list.forEach((archive, i) => {
+        if (i) credits.append(i === list.length - 1 ? (list.length > 2 ? ", and " : " and ") : ", ");
+        if (archive.name !== "Europeana") credits.append("the "); // "the Library of Congress"
+        const a = document.createElement("a");
+        a.href = archive.home;
+        a.textContent = archive.fullName;
+        credits.appendChild(a);
+      });
+      credits.append(".");
+    }
 
     // ---------- Filters (the overview panel) ----------
     // Each group (type, decade, archive, language) holds the values clicked.
@@ -360,8 +685,8 @@
     // Show the results that match the filters, and redraw the panel.
     function showResults() {
       const shown = allResults.filter((item) => matches(item));
-      openCard = null; // the old cards (and any open panel) are about to be replaced
-      resultsBox.innerHTML = "";
+      closeDetails(); // the old cards (and any open panel) are about to be replaced
+      resultsBox.textContent = "";
       shown.forEach((item) => resultsBox.appendChild(makeResultCard(item)));
       statusLine.textContent = anyFilter()
         ? `Showing ${shown.length} of ${allResults.length} results${summaryText}` + noteText
@@ -445,7 +770,7 @@
     // The decade chart: one bar per decade from the earliest to the latest,
     // including empty decades so gaps in the record are visible.
     function decadeGroup() {
-      const box = facetBox("Decade");
+      const box = facetBox("Decade, in these results");
       const counts = countBy("decade", (i) => (decadesOf(i).length ? decadesOf(i) : [NO_DATE]));
       const undated = counts.get(NO_DATE) || 0;
       counts.delete(NO_DATE);
@@ -465,7 +790,8 @@
 
         const caption = document.createElement("p");
         caption.className = "decade-caption";
-        caption.textContent = `Results by decade, ${first}s–${last}s. Most: ${peakText}.`;
+        // Describes only the results above, not everything in the archives.
+        caption.textContent = `These results by decade, ${first}s–${last}s. Most: ${peakText}.`;
         box.appendChild(caption);
 
         const chart = document.createElement("div");
@@ -573,7 +899,7 @@
       }
       text.appendChild(heading);
 
-      addMeta(text, "Date", item.date || "Unknown");
+      text.appendChild(makeDateLine(item));
       addMeta(text, "Held by", item.institution || "Unknown");
 
       if (item.rights) {
@@ -586,7 +912,7 @@
           a.href = item.rights;
           a.target = "_blank";
           a.rel = "noopener";
-          a.textContent = "view rights statement";
+          a.textContent = rightsLabel(item.rights) || "view rights statement";
           p.appendChild(a);
         } else {
           p.append(item.rights);
@@ -640,24 +966,89 @@
 
       card.appendChild(text);
 
-      // The details panel and the "Details ▾" button that opens it. Cards
-      // whose record has nothing extra get neither.
-      const panel = makeDetailsPanel(item);
-      if (panel) {
+      // The "Details ▾" button. Cards whose record has nothing extra don't get one.
+      if (makeDetailsContent(item)) {
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "details-toggle";
         toggle.setAttribute("aria-expanded", "false");
-        toggle.setAttribute("aria-label", `Show details for ${item.title}`);
+        toggle.setAttribute("aria-label", `Details for ${item.title}`);
         const chevron = document.createElement("span");
         chevron.className = "chevron";
         chevron.setAttribute("aria-hidden", "true");
         chevron.textContent = "▾";
         toggle.append(chevron, "Details");
-        card.append(toggle, panel);
-        setUpDetails(card, toggle, panel);
+        card.appendChild(toggle);
+        setUpDetails(card, toggle, item);
       }
       return card;
+    }
+
+    // "Date: May 1967", tidied like a citation. The date exactly as the
+    // archive wrote it shows when you rest the pointer on it (and in Details).
+    function makeDateLine(item) {
+      const p = document.createElement("p");
+      p.className = "meta";
+      p.append("Date: ");
+      if (!item.date || item.undated) {
+        p.append("not stated");
+        return p;
+      }
+      const tidy = tidyDate(item.date);
+      if (tidy === item.date) {
+        p.append(tidy);
+      } else {
+        const span = document.createElement("span");
+        span.className = "date-raw";
+        span.textContent = tidy;
+        span.title = `As the archive wrote it: ${item.date}`;
+        p.appendChild(span);
+      }
+      return p;
+    }
+
+    // Catalog dates made readable: drops times of day ("1910-05-02T08:00:00Z"
+    // -> "May 2, 1910") and writes ranges with a dash ("[1910..1920]" or
+    // "1910/1920" -> "1910–1920"). Anything else stays as the archive wrote it.
+    function tidyDate(raw) {
+      const date = raw.trim().replace(/T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, "");
+      const range = date.match(/^\[?(\d{4}(?:-\d{2}){0,2})\s*(?:\.\.|\/)\s*(\d{4}(?:-\d{2}){0,2})\]?$/);
+      if (range) {
+        const start = citationDate(range[1]);
+        const end = citationDate(range[2]);
+        return start === end ? start : `${start}–${end}`;
+      }
+      return citationDate(date);
+    }
+
+    // Short names for the standard rights statements most archives use
+    // (rightsstatements.org and Creative Commons). Returns null for anything
+    // else, so the card keeps "view rights statement".
+    const RIGHTS_STATEMENTS = {
+      "InC": "In Copyright",
+      "InC-OW-EU": "In Copyright – EU Orphan Work",
+      "InC-EDU": "In Copyright – Educational Use Permitted",
+      "InC-NC": "In Copyright – Non-Commercial Use Permitted",
+      "InC-RUU": "In Copyright – Rights-holder(s) Unlocatable or Unidentifiable",
+      "NoC-CR": "No Copyright – Contractual Restrictions",
+      "NoC-NC": "No Copyright – Non-Commercial Use Only",
+      "NoC-OKLR": "No Copyright – Other Known Legal Restrictions",
+      "NoC-US": "No Copyright – United States",
+      "CNE": "Copyright Not Evaluated",
+      "UND": "Copyright Undetermined",
+      "NKC": "No Known Copyright",
+    };
+    function rightsLabel(link) {
+      const statement = link.match(/rightsstatements\.org\/(?:vocab|page)\/([A-Za-z-]+)\//i);
+      if (statement) {
+        const code = Object.keys(RIGHTS_STATEMENTS).find((c) => c.toLowerCase() === statement[1].toLowerCase());
+        return code ? RIGHTS_STATEMENTS[code] : null;
+      }
+      if (/creativecommons\.org\/publicdomain\/mark\//i.test(link)) return "Public Domain";
+      if (/creativecommons\.org\/publicdomain\/zero\//i.test(link)) return "CC0";
+      const license = link.match(/creativecommons\.org\/licenses\/([a-z-]+)\//i); // "by-nc-sa" -> "CC BY-NC-SA"
+      if (license) return "CC " + license[1].toUpperCase();
+      return null;
     }
 
     // ---------- Citations (Chicago style, bibliography form) ----------
@@ -706,7 +1097,7 @@
       } else {
         add(`“${withPeriod(title)}” `); // Chicago puts the period inside the quotation marks
       }
-      if (item.date) add(withPeriod(citationDate(item.date)) + " ");
+      if (item.date && !item.undated) add(withPeriod(tidyDate(item.date)) + " ");
       if (item.collection) add(withPeriod(item.collection) + " ");
       if (item.institution) add(withPeriod(item.institution) + " ");
       const via = AGGREGATOR_NAMES[item.source];
@@ -831,7 +1222,7 @@
         // Keep everything a citation or export needs, plus the date it was
         // saved, which becomes the citation's "Accessed" date.
         const fields = ["title", "date", "type", "institution", "collection", "source", "link", "rights",
-          "citationCreators", "creators", "places", "languages", "subjects", "description"];
+          "citationCreators", "creators", "places", "languages", "subjects", "description", "undated"];
         const entry = { key: savedKey(item), savedAt: new Date().toISOString() };
         for (const f of fields) entry[f] = item[f] ?? null;
         saved.push(entry);
@@ -964,7 +1355,13 @@
         ["Subjects", (e) => (e.subjects || []).join("; ")], ["Place", (e) => (e.places || []).join("; ")],
         ["Language", (e) => (e.languages || []).join("; ")], ["Saved on", (e) => e.savedAt.slice(0, 10)],
       ];
-      const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      // A cell starting with = + - or @ could run as a formula when the file is
+      // opened in a spreadsheet, so an apostrophe goes in front to keep it plain text.
+      const cell = (v) => {
+        let text = String(v ?? "");
+        if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+        return `"${text.replace(/"/g, '""')}"`;
+      };
       const rows = [columns.map(([name]) => cell(name)).join(",")];
       for (const e of entries) rows.push(columns.map(([, get]) => cell(get(e))).join(","));
       return "﻿" + rows.join("\r\n");
@@ -979,12 +1376,12 @@
 
     // ---------- The details panel ----------
 
-    // Builds the panel's contents from what the archive sent. Returns null if
-    // there's nothing beyond what the card already shows.
-    function makeDetailsPanel(item) {
+    // Builds the details from what the archive sent. Returns null if there's
+    // nothing beyond what the card already shows. Built afresh each time the
+    // details open (inside the card, or in the side column).
+    function makeDetailsContent(item) {
       const panel = document.createElement("div");
       panel.className = "details";
-      panel.hidden = true;
 
       // Who, where, what language: "By John Shearer · Place: Chicago · Language: English"
       const facts = [];
@@ -1035,6 +1432,21 @@
         panel.appendChild(p);
       }
 
+      // The date and rights exactly as the archive wrote them (the card shows
+      // a tidied date and a short rights label).
+      if (item.date && (item.undated || tidyDate(item.date) !== item.date)) {
+        const p = document.createElement("p");
+        p.className = "raw";
+        p.textContent = `Date as the archive wrote it: ${item.date}`;
+        panel.appendChild(p);
+      }
+      if (item.rights) {
+        const p = document.createElement("p");
+        p.className = "raw";
+        p.textContent = `Rights statement: ${item.rights}`;
+        panel.appendChild(p);
+      }
+
       return panel.childElementCount ? panel : null;
     }
 
@@ -1072,60 +1484,128 @@
       parent.append(text.slice(last));
     }
 
-    // Opening and closing. On a computer, resting the pointer on a card for a
-    // moment opens its panel and moving away closes it. Clicking Details (the
-    // only way on phones and tablets) keeps it open until clicked again, Escape
-    // is pressed, or you click elsewhere. Only one panel is open at a time.
-    let openCard = null;
+    // ---------- Opening and closing details ----------
+    // Details never cover another result:
+    // - Wide screen with a mouse ("side mode"): they show in the column to the
+    //   right of the list. Resting the pointer on a card for a moment shows
+    //   its details there; clicking Details keeps them there (hovering other
+    //   cards won't replace them) until you click Details again, Close, or Escape.
+    // - Narrower windows, phones and tablets: clicking or tapping Details opens
+    //   them inside the card, pushing the cards below it down.
+    // Only one card's details are open at a time.
+    const SIDE_MODE = window.matchMedia("(min-width: 1100px) and (hover: hover) and (pointer: fine)");
+    const sidePanel = document.getElementById("side-details");
+    const sideBody = document.getElementById("side-body");
+    const sideClose = document.getElementById("side-close");
+    let openDetails = null; // { card, toggle, panel (inside the card, or null in side mode), pinned }
 
-    function setUpDetails(card, toggle, panel) {
-      let hoverTimer = null;
-      let pinned = false; // opened by a click, so hovering away doesn't close it
-
-      const open = () => {
-        if (openCard && openCard !== card) openCard.closeDetails();
-        panel.hidden = false;
-        card.classList.add("open");
-        toggle.setAttribute("aria-expanded", "true");
-        openCard = card;
-      };
-      const close = () => {
-        clearTimeout(hoverTimer);
-        pinned = false;
-        panel.hidden = true;
-        card.classList.remove("open");
-        toggle.setAttribute("aria-expanded", "false");
-        if (openCard === card) openCard = null;
-      };
-      card.closeDetails = close;
-
-      toggle.addEventListener("click", () => {
-        if (!panel.hidden && pinned) return close();
-        pinned = true;
-        open();
-      });
-
-      if (CAN_HOVER) {
-        // A short wait before opening, so sweeping the pointer down the list
-        // doesn't flash every panel open.
-        card.addEventListener("mouseenter", () => {
-          clearTimeout(hoverTimer);
-          hoverTimer = setTimeout(open, 350);
-        });
-        card.addEventListener("mouseleave", () => {
-          clearTimeout(hoverTimer);
-          if (!pinned) hoverTimer = setTimeout(close, 150);
-        });
-      }
+    // The side column appears once there are results (wide screens only; CSS decides).
+    function showSidePanel(on) {
+      sidePanel.hidden = !on;
+      document.getElementById("layout").classList.toggle("with-side", on);
+      if (on) showSideEmpty();
     }
 
-    // Escape, or a click outside the open card, closes its panel.
+    function showSideEmpty() {
+      sideBody.textContent = "";
+      const p = document.createElement("p");
+      p.className = "side-empty";
+      p.textContent = "Rest your pointer on a result, or click its Details button, to see more about it here.";
+      sideBody.appendChild(p);
+      sideClose.hidden = true;
+      sidePanel.classList.remove("showing");
+    }
+
+    function openDetailsFor(card, toggle, item, pinned) {
+      closeDetails();
+      const content = makeDetailsContent(item);
+      let panel = null;
+      if (SIDE_MODE.matches) {
+        sideBody.textContent = "";
+        const title = document.createElement("p");
+        title.className = "side-title";
+        title.textContent = item.title;
+        sideBody.append(title, content);
+        sideClose.hidden = false;
+        sidePanel.classList.add("showing");
+        toggle.setAttribute("aria-controls", "side-details");
+      } else {
+        panel = content;
+        panel.id = "open-details";
+        card.appendChild(panel);
+        toggle.setAttribute("aria-controls", "open-details");
+      }
+      card.classList.add("open");
+      toggle.setAttribute("aria-expanded", "true");
+      openDetails = { card, toggle, panel, pinned };
+    }
+
+    function closeDetails() {
+      if (!openDetails) return;
+      const { card, toggle, panel } = openDetails;
+      if (panel) panel.remove();
+      else showSideEmpty();
+      card.classList.remove("open");
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.removeAttribute("aria-controls");
+      openDetails = null;
+    }
+
+    function setUpDetails(card, toggle, item) {
+      toggle.addEventListener("click", (event) => {
+        const isOpenHere = openDetails && openDetails.card === card;
+        if (isOpenHere && openDetails.pinned) return closeDetails(); // second click closes
+        if (isOpenHere) openDetails.pinned = true; // shown by hovering: now keep it
+        else openDetailsFor(card, toggle, item, true);
+        // From the keyboard (no mouse position): move to the side column so
+        // it's read next. Escape brings you back to this button.
+        if (SIDE_MODE.matches && event.detail === 0) sidePanel.focus({ preventScroll: true });
+      });
+
+      // Side mode only: a short wait before showing, so sweeping the pointer
+      // down the list doesn't flash every card's details. Moving away leaves
+      // them showing, so the pointer can travel over to the side column.
+      let hoverTimer = null;
+      card.addEventListener("mouseenter", () => {
+        if (!SIDE_MODE.matches) return;
+        clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => {
+          if (openDetails && (openDetails.pinned || openDetails.card === card)) return;
+          openDetailsFor(card, toggle, item, false);
+        }, 350);
+      });
+      card.addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+    }
+
+    // Close, and put the keyboard back on the card's Details button if it
+    // was inside the details (which are about to disappear).
+    function closeDetailsAndReturn() {
+      if (!openDetails) return;
+      const { toggle, panel } = openDetails;
+      const focusInside = (panel || sidePanel).contains(document.activeElement);
+      closeDetails();
+      if (focusInside && toggle.isConnected) toggle.focus();
+    }
+
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && openCard) openCard.closeDetails();
+      if (event.key === "Escape" && openDetails && !savedDialog.open) closeDetailsAndReturn();
     });
-    document.addEventListener("click", (event) => {
-      if (openCard && !openCard.contains(event.target)) openCard.closeDetails();
+    sideClose.addEventListener("click", closeDetailsAndReturn);
+
+    // Crossing the width where the side column appears or disappears.
+    SIDE_MODE.addEventListener("change", () => {
+      closeDetails();
+      if (allResults.length) showTip();
     });
+
+    // One line telling people the details are there, worded for their screen.
+    function showTip() {
+      document.getElementById("cards-hint").textContent = SIDE_MODE.matches
+        ? "Tip: rest your pointer on a result, or click Details ▾, to see its creator, description and subjects in the column on the right."
+        : CAN_HOVER
+          ? "Tip: click Details ▾ on a result to see its creator, description and subjects."
+          : "Tip: tap Details ▾ on a result to see its creator, description and subjects.";
+    }
 
     function addMeta(parent, label, value) {
       const p = document.createElement("p");
@@ -1133,6 +1613,10 @@
       p.textContent = `${label}: ${value}`;
       parent.appendChild(p);
     }
+
+    // Last step when the page opens: if the address holds a search (a shared
+    // link or bookmark), fill in the form and run it.
+    startFromAddressBar();
   </script>
 </body>
 </html>
