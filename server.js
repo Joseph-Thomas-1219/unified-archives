@@ -681,7 +681,8 @@ const EUROPEANA_TYPES = {
 // date span instead, like "1913-02-09/1913-02-19". Use whichever has a year.
 function europeanaDate(item) {
   const year = first(item.year);
-  if (year) return String(year);
+  // Some records carry a placeholder like "0" here; only trust a real year.
+  if (year && yearRange(String(year))) return String(year);
   const labels = (item.edmTimespanLabel || []).map((l) => (typeof l === "string" ? l : l && l.def));
   const label = labels.find((l) => typeof l === "string" && yearRange(l));
   if (!label) return null;
