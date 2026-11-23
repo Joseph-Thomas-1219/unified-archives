@@ -864,6 +864,10 @@ const SOURCES = [
 //     have titles that are shuffled keyword lists ("soldater, revolution,
 //     kanoner, fotografi" / "revolution, interiör, fotografi"), so their
 //     titles never match, but their date does.
+// And results from the same archive become one card, even from different
+// institutions, when they look like copies of the same book (see
+// isSameWork): Europeana had the 1820-21 "Memoirs of the Mexican Revolution"
+// from two libraries as three separate cards.
 // Each group shows as one card with "+ N similar items".
 
 // Month names are removed only next to a number ("May 1967", "3 March",
@@ -909,12 +913,46 @@ function groupingKeys(item) {
   return keys;
 }
 
+// Copies of the same book or text, possibly held by different institutions
+// (the same edition scanned by two libraries). Two results count as copies when:
+//   - both are books or texts (or have no type): photos with the same caption
+//     and newspapers with the same name are different items, and are only
+//     grouped by the rules above;
+//   - their titles start with the same words: the first WORK_TITLE_WORDS,
+//     or all of the shorter title if it has 5 to 7 words. Catalogs shorten
+//     long titles differently ("Memoirs Of The Mexican Revolution ..." /
+//     "Memoirs of the Mexican Revolution : including a narrative of ..."), so
+//     the whole titles can't be compared. 8 words, not 5, keeps letters apart:
+//     "Benjamin Y. Mellor, San Francisco, California, to Samuel Mellor" and
+//     "... to his father Samuel Mellor" are two different letters;
+//   - both have readable years, and those are at most 1 year apart (a book
+//     printed over 1820-21), so different editions stay apart.
+const WORK_TITLE_WORDS = 8;
+const WORK_TITLE_MIN_WORDS = 5;
+const WORK_TYPES = new Set(["Text", "Book", null, undefined]);
+
+function isSameWork(a, b) {
+  if (!WORK_TYPES.has(a.type) || !WORK_TYPES.has(b.type)) return false;
+  const wordsA = groupingTitle(a.title).split(" ");
+  const wordsB = groupingTitle(b.title).split(" ");
+  const compared = Math.min(WORK_TITLE_WORDS, wordsA.length, wordsB.length);
+  if (compared < WORK_TITLE_MIN_WORDS) return false;
+  if (wordsA.slice(0, compared).join(" ") !== wordsB.slice(0, compared).join(" ")) return false;
+  const yearsA = yearRange(a.date);
+  const yearsB = yearRange(b.date);
+  if (!yearsA || !yearsB) return false;
+  return Math.abs(yearsA.start - yearsB.start) <= 1 && Math.abs(yearsA.end - yearsB.end) <= 1;
+}
+
 function groupSimilar(results, source, query) {
   const groups = []; // in order of their best card
   const groupByKey = new Map();
   for (const item of results) {
     const keys = groupingKeys(item);
-    const match = keys.map((key) => groupByKey.get(key)).find(Boolean);
+    // Compared with each group's first card only, so a chain of copies
+    // can't drift (1820, 1821, 1822, ...) into one group.
+    const match = keys.map((key) => groupByKey.get(key)).find(Boolean) ||
+      groups.find((group) => isSameWork(group, item));
     if (match) {
       match.similarCount += 1;
       for (const key of keys) if (!groupByKey.has(key)) groupByKey.set(key, match);
