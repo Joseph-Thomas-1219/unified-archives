@@ -280,5 +280,48 @@ const swedish = groupTitles([
 ]);
 check("grouping: photos from one trip with the same day-level date still group", swedish.length === 1 && swedish[0].endsWith("(+2)"));
 
+// Yearly reports differ only by their year, which grouping ignores in titles.
+const reports = groupTitles([
+  { title: "Annual report of the commissioner of Indian affairs to the Secretary of the Interior 1912", date: "1912", type: "Text", institution: "Library A" },
+  { title: "Annual report of the commissioner of Indian affairs to the Secretary of the Interior 1913", date: "1913", type: "Text", institution: "Library B" },
+]);
+check("grouping: stay apart: yearly reports a year apart", reports.length === 2);
+
+// ---------- Fixes after the second review ----------
+
+// The institution cap may not pull a card from a later round past one that
+// is waiting: a poor match (round 3) used to jump ahead of a fourth 1850s
+// letter from the same college (round 2).
+const capRounds = [
+  ...Array.from({ length: 6 }, (_, i) => ({ id: `strong-${i}`, institution: `Place ${i}`, tier: "strong", round: 1 })),
+  ...Array.from({ length: 4 }, (_, i) => ({ id: `claremont-${i}`, institution: "Claremont Colleges Library", tier: "other", round: 2 })),
+  { id: "french-2018", institution: "Europeana 1914-1918", tier: "other", round: 3 },
+];
+const capRoundsOrder = relevance.limitPerInstitution(capRounds).map((item) => item.id);
+check(`institution cap: a round-3 card can't pass a waiting round-2 card (${capRoundsOrder.slice(8).join()})`,
+  capRoundsOrder.indexOf("claremont-3") < capRoundsOrder.indexOf("french-2018"));
+
+// The fallback slot: an archive with nothing in round 1 gets one card, its
+// best partial match with a search word in its title or subjects.
+const fallbackA = Array.from({ length: 4 }, (_, i) => (
+  { id: `dpla-${i}`, tier: "strong", score: 8 - i, type: "Image", institution: `DPLA place ${i}` }));
+const fallbackB = [
+  { id: "newsreel", tier: "other", score: 3.1, someWordInTitleOrSubjects: false, allWordsInTitleOrSubjects: false, type: "Film/Video", institution: "Istituto Luce" },
+  { id: "danish-parade", tier: "other", score: 3.0, someWordInTitleOrSubjects: true, allWordsInTitleOrSubjects: false, type: "Image", institution: "Workers Museum" },
+];
+const fallbackOrder = relevance.mergeFairly([fallbackA, fallbackB], takeTurns).map((item) => item.id);
+check(`fallback slot: Europeana's titled parade photo comes right after round 1, the newsreel after it (${fallbackOrder.join()})`,
+  fallbackOrder.indexOf("danish-parade") === 4 && fallbackOrder.indexOf("newsreel") > 4);
+
+// English and Spanish words count as the same word.
+const revolutionSearch = relevance.readSearch("mexican revolution");
+const spanishRecord = { title: "Fotografía de soldados", subjects: ["Revolución mexicana"], type: "Image" };
+const spanishScore = relevance.scoreResult(spanishRecord, revolutionSearch, 0, 1);
+check("English–Spanish words: 'Revolución mexicana' counts as having 'mexican revolution'",
+  spanishScore.allWordsInTitleOrSubjects && spanishScore.tier === "other");
+const sufragioScore = relevance.scoreResult({ title: "Kvindetog", subjects: ["Sufragio femenino"], type: "Image" }, relevance.readSearch("suffrage parade"), 0, 1);
+check("English–Spanish words: 'Sufragio femenino' has one of the words of 'suffrage parade'",
+  sufragioScore.someWordInTitleOrSubjects && !sufragioScore.allWordsInTitleOrSubjects);
+
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);

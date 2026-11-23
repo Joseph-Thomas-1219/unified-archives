@@ -986,13 +986,20 @@ function groupingKeys(item) {
 //     "Benjamin Y. Mellor, San Francisco, California, to Samuel Mellor" and
 //     "... to his father Samuel Mellor" are two different letters;
 //   - both have readable years, and those are at most 1 year apart (a book
-//     printed over 1820-21), so different editions stay apart.
+//     printed over 1820-21), so different editions stay apart;
+//   - if the titles aren't identical, neither may contain a year or a volume
+//     or issue number. Numbers are dropped when titles are compared, so
+//     without this "Annual report of the commissioner ... 1912" and "... 1913"
+//     (different documents a year apart) would become one card.
 const WORK_TITLE_WORDS = 8;
 const WORK_TITLE_MIN_WORDS = 5;
 const WORK_TYPES = new Set(["Text", "Book", null, undefined]);
+const YEAR_OR_VOLUME = /(?<!\d)(1\d{3}|20\d{2})(?!\d)|\b(v|vol|volume|tomo|t|no|num|number|pt|part|parte)\.?\s*\d+/i;
 
 function isSameWork(a, b) {
   if (!WORK_TYPES.has(a.type) || !WORK_TYPES.has(b.type)) return false;
+  const sameTitle = a.title.trim().toLowerCase() === b.title.trim().toLowerCase();
+  if (!sameTitle && (YEAR_OR_VOLUME.test(a.title) || YEAR_OR_VOLUME.test(b.title))) return false;
   const wordsA = groupingTitle(a.title).split(" ");
   const wordsB = groupingTitle(b.title).split(" ");
   const compared = Math.min(WORK_TITLE_WORDS, wordsA.length, wordsB.length);

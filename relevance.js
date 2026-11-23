@@ -62,6 +62,13 @@ const FAIR_SHARE = 2;
 // pushed up just to fill the slot (see canFillFairShare). An archive with no
 // such matches simply appears further down.
 const FAIR_SHARE_MIN_SCORE = 2;
+// An archive with NOTHING in round 1 still gets one card, placed just after
+// round 1: its best partial match that has at least one search word in its
+// title or subjects and scores at least this much (see fallbackCard). For
+// "suffrage parade" this brings in Europeana's Danish "parade of buses for the
+// women's election" instead of leaving Europeana out of the top 20, while an
+// Italian newsreel whose title has none of the words still can't get in.
+const FALLBACK_MIN_SCORE = 3;
 // Partial matches scoring below this wait until after the other partial
 // matches, with the results that match none of your words (round 3 in
 // mergeFairly). A 2018 French text scoring -2.5 for "gold rush letters"
@@ -117,6 +124,26 @@ const SECONDARY_IF_LATER = new Set(["Book", "Text", "Audio", "Film/Video", "Web 
 // For working out the period: types usually made AT the time (photos,
 // manuscripts, newspapers), not recordings or books often made later.
 const PERIOD_TYPES = new Set(["Image", "Manuscript", "Newspaper", "Periodical", "Map"]);
+
+// The same word in English and Spanish (after simplifying, see stem() and
+// plain()). Catalogs describe records in their own language, so a Spanish
+// record about "Revolución mexicana" or "Sufragio femenino" should count as
+// having the words of an English search. Kept short on purpose: add pairs
+// here as you notice them. Used for the word checks, not for phrase matches.
+const WORD_EQUIVALENTS = [
+  ["suffrage", "sufragio"],
+  ["revolution", "revolucion"],
+  ["mexican", "mexicano", "mexicana"],
+  ["independence", "independencia"],
+];
+const EQUIVALENTS_OF = new Map(
+  WORD_EQUIVALENTS.flatMap((group) => group.map((word) => [word, group]))
+);
+
+// Is `word` (or its English/Spanish equivalent) in this set of words?
+function hasWord(wordSet, word) {
+  return (EQUIVALENTS_OF.get(word) || [word]).some((w) => wordSet.has(w));
+}
 
 // ---------- Turning text into comparable words ----------
 
@@ -191,12 +218,13 @@ function scoreResult(item, search, position, listLength) {
   // Share of search words found (0 to 1). With no search words at all, 0,
   // so the score stays a number and sorting still works.
   const coverage = search.topic.length
-    ? search.topic.filter((w) => everything.has(w)).length / search.topic.length
+    ? search.topic.filter((w) => hasWord(everything, w)).length / search.topic.length
     : 0;
   // Every search word in the title or subject headings, the parts of a record
   // that say what it is about (a long description can mention anything).
   const headingWords = new Set([...titleWords, ...allSubjectWords]);
-  const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every((w) => headingWords.has(w));
+  const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every((w) => hasWord(headingWords, w));
+  const someWordInTitleOrSubjects = search.topic.some((w) => hasWord(headingWords, w));
 
   let score = 0;
   if (inSubjects) score += WEIGHTS.phraseInSubjects;
@@ -225,7 +253,7 @@ function scoreResult(item, search, position, listLength) {
   let tier = "weak";
   if (phraseFound && !WEB_TYPES.has(item.type)) tier = "strong";
   else if (coverage > 0 || item.type === "Newspaper") tier = "other";
-  return { score, tier, allWordsInTitleOrSubjects };
+  return { score, tier, allWordsInTitleOrSubjects, someWordInTitleOrSubjects };
 }
 
 // ---------- The period signal ----------
@@ -273,15 +301,35 @@ function applyPeriod(items, range) {
 
 // ---------- Merging the archives fairly ----------
 
-// Each archive's list is already sorted by score. It is split into three
-// rounds (see splitIntoRounds), and in each round the archives take turns.
-// Nothing is removed.
+// Each archive's list is already sorted by score. It is split into rounds
+// (see splitIntoRounds), and in each round the archives take turns. Between
+// round 1 and round 2 comes the fallback round: one card for each archive
+// that had nothing in round 1 (see fallbackCard). Each card remembers its
+// round, so the institution cap can't let a card from a later round jump
+// ahead (see fillBlock). Nothing is removed.
 function mergeFairly(lists, takeTurns) {
-  const rounds = [[], [], []];
+  const rounds = [[], [], [], []]; // round 1, fallback round, round 2, round 3
   for (const list of lists) {
-    splitIntoRounds(list).forEach((part, i) => rounds[i].push(part));
+    const [first, second, third] = splitIntoRounds(list);
+    const fallback = first.length ? null : fallbackCard(second);
+    rounds[0].push(first);
+    rounds[1].push(fallback ? [fallback] : []);
+    rounds[2].push(second.filter((item) => item !== fallback));
+    rounds[3].push(third);
   }
+  // Round numbers for the cap; the fallback round sits between 1 and 2.
+  const ROUND_NUMBERS = [1, 1.5, 2, 3];
+  rounds.forEach((round, i) => round.flat().forEach((item) => { item.round = ROUND_NUMBERS[i]; }));
   return limitPerInstitution(mixFormats(rounds.flatMap((round) => takeTurns(round))));
+}
+
+// The one card an archive with nothing in round 1 gets in the fallback
+// round: its best partial match with at least one search word in its title
+// or subjects, scoring at least FALLBACK_MIN_SCORE. Null if none qualifies.
+function fallbackCard(roundTwo) {
+  return roundTwo.find(
+    (item) => item.tier === "other" && item.someWordInTitleOrSubjects && item.score >= FALLBACK_MIN_SCORE
+  ) || null;
 }
 
 // One archive's list, split into the three rounds:
@@ -357,6 +405,10 @@ function mixFormats(list) {
 // pages. The cap counts every card, whatever its tier.
 // Nothing is removed. Cards with no institution are never held back, and if
 // a block can't be filled from other institutions, the waiting cards fill it.
+// A held-back card can only be passed by cards from its own round or a
+// better one (see mergeFairly): otherwise, when one institution had used its
+// 3 cards, poor matches moved up past it (a 2018 French text and a 2002 oral
+// history jumped ahead of 1850s Gold Rush letters).
 // (Before: only strong matches counted, and a block could end early, so the
 // blocks drifted away from cards 1-10, 11-20, ... and one institution could
 // get 6 of the cards a visitor saw on one page of 10.)
@@ -378,11 +430,14 @@ function fillBlock(pending) {
   const taken = [];
   const waiting = [];
   const counts = {};
+  const roundOf = (item) => item.round || 1;
   for (const item of pending) {
     const name = item.institution;
     const full = taken.length >= BLOCK_SIZE;
     const overCap = name && (counts[name] || 0) >= PER_INSTITUTION_PER_BLOCK;
-    if (full || overCap) {
+    // Don't let a card from a later round pass a card that is waiting.
+    const behindWaiting = waiting.length > 0 && roundOf(item) > Math.min(...waiting.map(roundOf));
+    if (full || overCap || behindWaiting) {
       waiting.push(item);
       continue;
     }

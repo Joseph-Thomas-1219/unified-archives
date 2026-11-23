@@ -698,7 +698,9 @@
       const done = document.createElement("p");
       done.tabIndex = -1; // so the keyboard can land here once the button is gone
       done.textContent = added
-        ? `Added ${added.toLocaleString()} ${name} result${added === 1 ? "" : "s"} to the list.`
+        // The whole list is ranked again with the new results, so say so:
+        // cards the reader was looking at may have moved.
+        ? `Added ${added.toLocaleString()} ${name} result${added === 1 ? "" : "s"} to the list, and re-ordered it so the best matches from all archives come first.`
         : `${capitalize(inSentence(name))} answered, but had no results for this search.`;
       lateBox.prepend(done);
       done.focus({ preventScroll: true });
