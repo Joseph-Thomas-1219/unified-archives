@@ -57,6 +57,12 @@
 
     #status { margin: 20px 0 8px; color: var(--muted); }
     #status .waiting { white-space: nowrap; }
+    /* An archive that answered late: its note, then an "add them" button. */
+    .late-results p {
+      margin: 0 0 12px; padding: 10px 12px; font: 0.9rem/1.45 system-ui, sans-serif;
+      background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px;
+    }
+    .late-results button { padding: 8px 14px; font: 600 0.92rem system-ui, sans-serif; }
     .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 system-ui, sans-serif; color: var(--muted); }
     .search-notes p:last-child { margin-bottom: 14px; }
     .search-notes .see-all a { white-space: nowrap; }
@@ -272,6 +278,9 @@
       <div id="results-area" tabindex="-1">
         <!-- role="status": screen readers announce changes here without moving focus. -->
         <p id="status" role="status" aria-live="polite"></p>
+        <!-- An archive that didn't answer in time: a note, later an "add them"
+             button. Also role="status", so the change is read out politely. -->
+        <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
         <div class="search-notes" id="search-notes"></div>
         <details class="overview" id="overview" hidden>
           <summary>Narrow these results</summary>
@@ -322,6 +331,7 @@
   <script>
     // How each archive's name reads in a sentence, and its website's short name.
     const inSentence = (source) => (source === "Library of Congress" ? "the Library of Congress" : source);
+    const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana" };
 
     // Each archive's own search page, for "See all on ..." links.
@@ -423,6 +433,7 @@
       searchNumber += 1; // ignore any search still on its way
       runningSearch = null;
       if (searchController) searchController.abort();
+      stopWatchingLate();
       allResults = [];
       clearFilters();
       closeDetails();
@@ -442,13 +453,10 @@
       searchController = new AbortController();
       runningSearch = myNumber;
       shownSearch = params.toString();
-
-      const query = params.get("q");
-      const from = params.get("from") || "";
-      const to = params.get("to") || "";
-      document.title = `${query} – Unified Archives`;
+      document.title = `${params.get("q")} – Unified Archives`;
 
       statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
+      stopWatchingLate();
       searchNotes.textContent = "";
       resultsBox.textContent = "";
       overview.hidden = true;
@@ -458,9 +466,6 @@
       allResults = [];
       clearFilters();
       watchProgress(myNumber, params);
-
-      // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
-      const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
 
       let data;
       try {
@@ -474,6 +479,19 @@
       }
       if (myNumber !== searchNumber) return; // a newer search replaced this one
       runningSearch = null; // stops the progress line
+      showAnswer(data, params, false);
+      watchLateResults(myNumber, params, data.stillComing || []);
+    }
+
+    // Put the server's answer on the page: credits, notes, overview and cards.
+    // keepFilters: true when late results are added to a list the visitor
+    // may already have narrowed with the overview panel.
+    function showAnswer(data, params, keepFilters) {
+      const query = params.get("q");
+      const from = params.get("from") || "";
+      const to = params.get("to") || "";
+      // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
+      const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
 
       // The archives this search asked. Older servers don't send the list,
       // so fall back to the archives that answered.
@@ -484,11 +502,20 @@
       const countText = Object.entries(data.counts || {})
         .map(([source, n]) => `${n.toLocaleString()} in ${inSentence(source)}`)
         .join(", ");
-      const notes = [...(data.notes || []), ...(data.problems || [])];
+      // Archives still working in the background get their own note in the
+      // box above the results (see "Results that arrive late"), not one here.
+      const lateMessages = new Set((data.stillComing || []).map((late) => late.message));
+      const problems = (data.problems || []).filter((problem) => !lateMessages.has(problem));
+      const notes = [...(data.notes || []), ...problems];
       noteText = notes.length ? " Note: " + notes.join(" ") : "";
       showSearchNotes(query, Boolean(from || to), asked, data.period);
 
       if (!data.results || data.results.length === 0) {
+        allResults = [];
+        resultsBox.textContent = "";
+        overview.hidden = true;
+        document.getElementById("cards-hint").hidden = true;
+        showSidePanel(false);
         statusLine.textContent = `No results found${rangeText}.` + noteText;
         return;
       }
@@ -497,8 +524,12 @@
       summaryText = `${rangeText}, with similar items grouped.` + (countText ? ` Matches: ${countText}.` : "");
       document.getElementById("cards-hint").hidden = false;
       showTip();
-      // Open the panel on wide screens; on phones it starts folded so results come first.
-      overview.open = window.innerWidth >= 600;
+      if (keepFilters) {
+        dropFiltersWithNoResults();
+      } else {
+        // Open the panel on wide screens; on phones it starts folded so results come first.
+        overview.open = window.innerWidth >= 600;
+      }
       overview.hidden = false;
       showSidePanel(true);
       showResults();
@@ -579,6 +610,100 @@
       }
     }
 
+    // ---------- Results that arrive late ----------
+    // When an archive (usually the Library of Congress) misses the wait, the
+    // server keeps working on it in the background, and gives loc.gov one more
+    // try. Meanwhile the page asks the server every 5 seconds, for up to
+    // 3 minutes, how that archive is doing. Once its results are saved on the
+    // server, a button offers to add them; clicking it asks for the same
+    // search again (answered from the saved copy, so it's quick and doesn't
+    // count toward the search limit). Checking stops when a new search starts.
+    const lateBox = document.getElementById("late-results");
+    const LATE_CHECK_EVERY_MS = 5000;
+    const LATE_CHECK_FOR_MS = 3 * 60 * 1000;
+    let lateWatch = 0; // like searchNumber: an older round of checking stops when this changes
+
+    function stopWatchingLate() {
+      lateWatch += 1;
+      lateBox.textContent = "";
+    }
+
+    async function watchLateResults(myNumber, params, late) {
+      stopWatchingLate();
+      const myWatch = lateWatch;
+      const rows = new Map(); // archive name -> its line in the box
+      for (const { source, message } of late) {
+        const row = document.createElement("p");
+        row.textContent = message;
+        lateBox.appendChild(row);
+        rows.set(source, row);
+      }
+      const stillMine = () => myWatch === lateWatch && myNumber === searchNumber;
+      const stopAt = Date.now() + LATE_CHECK_FOR_MS;
+      while (rows.size && Date.now() < stopAt) {
+        await new Promise((resolve) => setTimeout(resolve, LATE_CHECK_EVERY_MS));
+        if (!stillMine()) return;
+        const sources = await askHowItsGoing(params);
+        if (!stillMine()) return;
+        for (const source of sources) {
+          const row = rows.get(source.name);
+          if (!row || source.state === "searching") continue;
+          rows.delete(source.name);
+          if (source.state === "ready") showAddButton(row, source.name, myNumber, params);
+          else row.textContent = `${capitalize(inSentence(source.name))} didn't answer this time. Try again later.`;
+        }
+      }
+      // Three minutes and still nothing: stop checking, and say so.
+      for (const [name, row] of rows) {
+        row.textContent = `${capitalize(inSentence(name))} still hasn't answered, so the site has stopped waiting. Try again later.`;
+      }
+    }
+
+    // How each archive is doing with this search, or [] if the server can't say.
+    async function askHowItsGoing(params) {
+      try {
+        const response = await fetch("/api/search-status?" + params);
+        const data = response.ok ? await response.json() : null;
+        return data && Array.isArray(data.sources) ? data.sources : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function showAddButton(row, name, myNumber, params) {
+      row.textContent = "";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `${name} results are ready — add them`;
+      button.addEventListener("click", () => addLateResults(myNumber, params, name, row, button));
+      row.appendChild(button);
+    }
+
+    // Ask for the same search again and redraw the list with every archive in it.
+    async function addLateResults(myNumber, params, name, row, button) {
+      button.disabled = true;
+      button.textContent = "Adding them…";
+      let data;
+      try {
+        data = await askServer("/api/search?" + params, searchController.signal);
+      } catch (err) {
+        if (myNumber !== searchNumber) return; // a newer search replaced this one
+        row.textContent = `Couldn't add the ${name} results just now. ${err.message}`;
+        return;
+      }
+      if (myNumber !== searchNumber) return; // a newer search replaced this one
+      showAnswer(data, params, true);
+      watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
+      const added = (data.results || []).filter((item) => item.source === name).length;
+      const done = document.createElement("p");
+      done.tabIndex = -1; // so the keyboard can land here once the button is gone
+      done.textContent = added
+        ? `Added ${added.toLocaleString()} ${name} result${added === 1 ? "" : "s"} to the list.`
+        : `${capitalize(inSentence(name))} answered, but had no results for this search.`;
+      lateBox.prepend(done);
+      done.focus({ preventScroll: true });
+    }
+
     // ---------- Notes under the status line ----------
     // Honest about what the list is (the best of each archive's top 50),
     // links to see everything on the archives' own sites, and the period
@@ -651,6 +776,20 @@
       Object.values(filters).forEach((set) => set.clear());
     }
     const anyFilter = () => Object.values(filters).some((set) => set.size > 0);
+
+    // After the list changes (late results added), forget filter choices
+    // that no result has any more, so nothing is hidden by an invisible chip.
+    function dropFiltersWithNoResults() {
+      const present = {
+        type: new Set(allResults.map(typeOf)),
+        source: new Set(allResults.map((item) => item.source)),
+        language: new Set(allResults.flatMap(languagesOf)),
+        decade: new Set(allResults.flatMap((item) => (decadesOf(item).length ? decadesOf(item).map(String) : [NO_DATE]))),
+      };
+      for (const [group, chosen] of Object.entries(filters)) {
+        for (const value of [...chosen]) if (!present[group].has(value)) chosen.delete(value);
+      }
+    }
 
     const typeOf = (item) => item.type || "Unlabeled";
     const languagesOf = (item) => (item.languages && item.languages.length ? item.languages : [NOT_STATED]);

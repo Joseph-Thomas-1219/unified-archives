@@ -21,7 +21,8 @@ const TIMEOUT_MS = 30000; // give up on one DPLA or Europeana request after 30 s
 // How long a visitor waits for the archives before we show what we have.
 // loc.gov can take 30+ seconds for a search it hasn't seen. An archive that is
 // still working after this keeps going in the background, and its answer is
-// saved, so searching again a minute later includes it.
+// saved. Meanwhile the page keeps checking, and offers a button to add those
+// results if they arrive (see "Results that arrive late" in index.html).
 const USER_WAIT_MS = 45000;
 const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
@@ -149,7 +150,7 @@ function capitalize(text) {
 // What visitors see when an archive fails for a reason we can't explain better.
 function couldNotComplete(nameInSentence) {
   return friendlyError(
-    `${capitalize(nameInSentence)} couldn't complete this search just now. Try again in a minute to include its results.`
+    `${capitalize(nameInSentence)} couldn't complete this search just now. Searching again later may include its results.`
   );
 }
 
@@ -275,7 +276,21 @@ function searchProgress(key) {
 // even after the visitor has stopped waiting (see USER_WAIT_MS).
 function startSearch(source, key, query, range) {
   noteProgress(key, "searching");
-  const work = source.search(query, range)
+  return trackSearch(source, key, query, range, source.search(query, range), true);
+}
+
+// How long to wait before the one automatic second try. When loc.gov fails a
+// search it hasn't seen recently (it usually answers 503 after about 45
+// seconds), asking again 30-75 seconds later has worked.
+const RETRY_DELAY_MS = 30000;
+
+// Follows one try at a search to its end: saves a good answer, notes progress,
+// and (only for the first try, and only for archives that allow it) schedules
+// ONE more try after a failure that might be temporary. While that second try
+// waits and runs, it is the search "underway" for this key, so a visitor who
+// searches again shares it, and the progress line keeps saying "searching".
+function trackSearch(source, key, query, range, attempt, isFirstTry) {
+  const work = attempt
     .then((answer) => {
       // Answers with missing parts aren't saved, so the next search tries again.
       if (!answer.incomplete) saveToCache(key, answer);
@@ -284,15 +299,39 @@ function startSearch(source, key, query, range) {
       return answer;
     })
     .catch((err) => {
+      if (isFirstTry && worthTryingAgain(source, err)) {
+        console.warn(`${source.name} failed (${err.message}); trying once more in ${RETRY_DELAY_MS / 1000} seconds.`);
+        const secondTry = pause(RETRY_DELAY_MS).then(() => source.search(query, range));
+        trackSearch(source, key, query, range, secondTry, false); // replaces this one in inFlight
+        // Visitors waiting on the first try get their other results now, with
+        // a note that this archive's results may still come.
+        const waiting = new Error("first try failed; trying again in the background");
+        waiting.stillComing = true;
+        throw waiting;
+      }
       noteProgress(key, "failed");
       throw err;
     })
-    .finally(() => inFlight.delete(key));
+    .finally(() => {
+      if (inFlight.get(key) === work) inFlight.delete(key); // not if a second try took its place
+    });
   // Nobody may be waiting any more when it finishes; a late failure has
   // already been noted above, so don't let it stop the server.
   work.catch(() => {});
   inFlight.set(key, work);
   return work;
+}
+
+// Is a second try worth it? Only for archives that ask for it (loc.gov), only
+// for failures that are often temporary there (marked by politeLocRequest:
+// 503 and other server errors, time limits, answers that aren't JSON), and
+// not when loc.gov has asked us to slow down or its waiting line is full.
+function worthTryingAgain(source, err) {
+  return Boolean(source.retryOnce && err && err.worthRetrying && !locIsBusy());
+}
+
+function pause(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // A quiet sign that an archive changed how it describes items: if most of
@@ -466,7 +505,7 @@ async function searchDplaByDate(query, range) {
     );
   }
   if (failedRequests > 0) {
-    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Search again in a minute to include them.");
+    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Searching again in a minute may include them.");
   }
 
   // Keep each item once, read its date, and sort it into the range or not.
@@ -530,7 +569,10 @@ function unflatten(flat) {
 //   - pause all requests to it for a few minutes after it says "too many requests" (429),
 //   - keep the waiting line short, and say "busy" right away when it's full.
 const LOC_GAP_MS = 1000;
-const LOC_HARD_LIMIT_MS = 120000; // a slow search may keep running this long in the background
+// A slow search may keep running this long in the background. loc.gov itself
+// usually gives up (503) at about 45 seconds, so waiting much longer rarely
+// helps, and a stuck request holds up everyone behind it in the line.
+const LOC_HARD_LIMIT_MS = 60000;
 const LOC_MAX_WAITING = 5; // searches waiting in line (not counting the one running)
 const LOC_PAUSE_MS = 3 * 60 * 1000; // how long to leave loc.gov alone after a 429
 const LOC_BUSY = "The Library of Congress is busy right now. Try again in a few minutes to include its results.";
@@ -539,10 +581,22 @@ let lastLocRequest = 0;
 let locWaiting = 0; // requests in line that haven't started yet
 let locPausedUntil = 0; // time (ms) before which we don't ask loc.gov anything
 
+// True while loc.gov has asked us to slow down, or the waiting line is full.
+function locIsBusy() {
+  return Date.now() < locPausedUntil || locWaiting >= LOC_MAX_WAITING;
+}
+
+// Marks an error as one that is often temporary at loc.gov, so the search
+// gets one more try later (see trackSearch).
+function temporary(err) {
+  err.worthRetrying = true;
+  return err;
+}
+
 // Waits its turn, then asks the Library and returns its answer (the JSON).
 // The time limit starts when our turn comes, and covers reading the answer too.
 function politeLocRequest(url) {
-  if (Date.now() < locPausedUntil || locWaiting >= LOC_MAX_WAITING) {
+  if (locIsBusy()) {
     return Promise.reject(friendlyError(LOC_BUSY));
   }
   locWaiting += 1;
@@ -563,9 +617,13 @@ function politeLocRequest(url) {
       if (!response.ok) {
         const seconds = Math.round((Date.now() - lastLocRequest) / 1000);
         console.error(`The Library of Congress answered with status ${response.status} after ${seconds} seconds`);
-        throw couldNotComplete("the Library of Congress");
+        const err = couldNotComplete("the Library of Congress");
+        throw response.status >= 500 ? temporary(err) : err; // 503 and the like often pass
       }
-      return readJson(response, "the Library of Congress");
+      // Not JSON: usually an error page from loc.gov's own servers.
+      return readJson(response, "the Library of Congress").catch((err) => { throw temporary(err); });
+    }).catch((err) => {
+      throw err.name === "TimeoutError" ? temporary(err) : err;
     });
   });
   locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
@@ -843,7 +901,9 @@ async function searchEuropeanaByDate(query, range) {
 // inSentence: how the name reads mid-sentence ("Results from the Library of Congress ...").
 const SOURCES = [
   { name: "DPLA", inSentence: "DPLA", search: searchDpla, siteSearch: "https://dp.la/search?q=" },
-  { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=" },
+  // retryOnce: after a failure that is often temporary, try once more in the
+  // background (see trackSearch). Only loc.gov needs this.
+  { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=", retryOnce: true },
   { name: "Europeana", inSentence: "Europeana", search: searchEuropeana, siteSearch: "https://www.europeana.eu/en/search?query=" },
 ].filter((source) => {
   // Europeana is optional: without a key, the site still works with the others.
@@ -946,12 +1006,16 @@ async function searchOneSource(source, query, range) {
 }
 
 // The plain-English problem shown when an archive's results are missing.
+// It promises only what the site really does: the page keeps checking for a
+// late archive and shows a button if its results arrive (index.html).
 function problemMessage(source, reason) {
   if (reason && reason.stillComing) {
-    return `Results from ${source.inSentence} are still on their way, so this list doesn't include them yet. Search again in a minute and they'll be included.`;
+    const trying = source.retryOnce ? "will keep trying" : "is still waiting for them";
+    return `${capitalize(source.inSentence)} is taking longer than usual, so this list doesn't include its results yet. ` +
+      `The site ${trying} in the background, and a button will appear here if they arrive.`;
   }
   if (reason && reason.name === "TimeoutError") {
-    return `${capitalize(source.inSentence)} took too long to answer. Try again in a minute to include its results.`;
+    return `${capitalize(source.inSentence)} took too long to answer. Searching again later may include its results.`;
   }
   if (reason && reason.friendly) return reason.message;
   return couldNotComplete(source.inSentence).message; // e.g. no internet connection
@@ -980,7 +1044,8 @@ async function searchAll(query, range, includeUndated) {
   const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query, range)));
 
   const counts = {};
-  const problems = [];
+  const problems = []; // every missing archive's message, including the late ones
+  const stillComing = []; // archives still working in the background: { source, message }
   const notes = [];
   const scoredLists = []; // one list per archive that answered
   let undated = 0; // results without a readable date that the archives found
@@ -1008,7 +1073,9 @@ async function searchAll(query, range, includeUndated) {
     } else {
       const reason = answer.reason || {};
       console.error(reason.stillComing ? `${name} is still searching (it continues in the background)` : `${name} search failed: ${reason.message}`);
-      problems.push(problemMessage(SOURCES[i], answer.reason));
+      const message = problemMessage(SOURCES[i], answer.reason);
+      problems.push(message);
+      if (reason.stillComing) stillComing.push({ source: name, message });
     }
   });
 
@@ -1037,7 +1104,8 @@ async function searchAll(query, range, includeUndated) {
       : item.description,
   }));
   // sources: every archive that was asked, so the page can name them.
-  return { results, counts, problems, notes, period, sources: SOURCES.map((s) => s.name) };
+  // stillComing: the archives the page should keep checking on.
+  return { results, counts, problems, stillComing, notes, period, sources: SOURCES.map((s) => s.name) };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
@@ -1071,10 +1139,21 @@ function readSearchRequest(url) {
 }
 
 // ---------- A fair share for every visitor ----------
-// Each visitor (by internet address) may run this many searches in this many
-// minutes. It stops one person or program from using up the archives'
+// Each visitor (by internet address) may run this many NEW searches in this
+// many minutes. It stops one person or program from using up the archives'
 // patience for everyone. Kept in memory, so it resets when the server restarts.
-const SEARCH_LIMIT = 30;
+//
+// Only searches that actually send a request to an archive count. Repeats
+// answered from the cache, searches that join one already underway, progress
+// checks and the "add them" button cost the archives nothing, so they're free.
+//
+// Why 120: a whole class on one campus network shares one internet address.
+// 30 students each trying about 4 new searches in 10 minutes is 120. One
+// person typing new searches by hand rarely runs more than one every
+// 20 seconds (30 in 10 minutes), so this still stops a runaway program long
+// before it bothers the archives. loc.gov is also protected separately: one
+// request per second, a short waiting line, and a pause after a 429.
+const SEARCH_LIMIT = 120;
 const SEARCH_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const recentSearches = new Map(); // visitor address -> times (ms) of their recent searches
 
@@ -1099,6 +1178,16 @@ function overSearchLimit(address) {
   if (!over) times.push(now);
   recentSearches.set(address, times);
   return over;
+}
+
+// Will this search send a request to at least one archive? Not if every
+// archive's answer is saved in the cache, or already on its way for someone
+// else (then this search simply waits for that answer).
+function reachesAnArchive(request) {
+  return SOURCES.some((source) => {
+    const key = searchKey(source, request.query, request.range);
+    return !fromCache(key) && !inFlight.has(key);
+  });
 }
 
 // Now and then, forget visitors who haven't searched lately, so the list
@@ -1203,7 +1292,8 @@ async function handleSearch(req, res, url) {
   const request = readSearchRequest(url);
   if (request.error) return sendJson(res, 400, { error: request.error });
 
-  if (overSearchLimit(visitorAddress(req))) {
+  // Only a search that will ask an archive counts toward the limit (see above).
+  if (reachesAnArchive(request) && overSearchLimit(visitorAddress(req))) {
     res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
     return sendJson(res, 429, {
       error: "You've run a lot of searches in a short time. Please wait a few minutes, then search again.",
@@ -1211,7 +1301,9 @@ async function handleSearch(req, res, url) {
   }
 
   const combined = await searchAll(request.query, request.range, request.includeUndated);
-  if (combined.problems.length === SOURCES.length) {
+  // Every archive failed outright. (If one is still working in the
+  // background, answer normally, so the page can wait for it.)
+  if (combined.problems.length === SOURCES.length && combined.stillComing.length === 0) {
     return sendJson(res, 502, { error: combined.problems.join(" "), sources: combined.sources });
   }
   return sendJson(res, 200, combined);
