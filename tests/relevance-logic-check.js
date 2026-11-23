@@ -63,26 +63,47 @@ const unnamed = Array.from({ length: 12 }, (_, i) => ({ id: `unknown-${i}`, inst
 check("institution cap: cards with no institution keep their places",
   relevance.limitPerInstitution(unnamed).map((item) => item.id).join() === unnamed.map((item) => item.id).join());
 
-// Partial matches are never held back: for "gold rush letters", five 1850s
-// letters from one college (partial matches) must not drop below a 2002
-// oral history or a weak match.
+// Partial matches count too: of five letters from one college (partial
+// matches), 3 stay in the block; the other two wait until the block's other
+// cards are placed, and are still all there.
 const letters = [
   ...Array.from({ length: 5 }, (_, i) => ({ id: `letter-${i}`, institution: "Claremont Colleges Library", tier: "other" })),
   { id: "oral-history", institution: "Atlanta History Center", tier: "other" },
   { id: "weak-match", institution: "Marietta College", tier: "weak" },
 ];
-check("institution cap: partial matches keep their places",
-  relevance.limitPerInstitution(letters).map((item) => item.id).join() === letters.map((item) => item.id).join());
+check("institution cap: partial matches count toward the cap",
+  relevance.limitPerInstitution(letters).map((item) => item.id).join() ===
+    "letter-0,letter-1,letter-2,oral-history,weak-match,letter-3,letter-4");
 
-// A held-back strong match never lets a poorer match jump ahead of it.
+// The blocks are always cards 1-10, 11-20, ..., whatever the tiers. For
+// "volador", one museum had 10 cards in the top 30: its partial matches
+// weren't counted, and a block could end early, so the blocks drifted away
+// from the pages a visitor sees. Here every other card is from the museum,
+// strong and partial matches mixed.
+const volador = Array.from({ length: 80 }, (_, i) => i % 2 === 0
+  ? { id: `museum-${i}`, institution: "Museum of Ethnography", tier: i % 4 === 0 ? "strong" : "other" }
+  : { id: `elsewhere-${i}`, institution: `Library ${i}`, tier: i % 3 === 0 ? "weak" : "strong" });
+const voladorCapped = relevance.limitPerInstitution(volador);
+let voladorWorst = 0;
+for (let start = 0; start < 50; start += 10) {
+  const inBlock = voladorCapped.slice(start, start + 10).filter((item) => item.institution === "Museum of Ethnography").length;
+  voladorWorst = Math.max(voladorWorst, inBlock);
+}
+check(`institution cap: at most 3 per block of 10 whatever the tier (worst block: ${voladorWorst})`, voladorWorst <= 3);
+check("institution cap: mixed tiers, nothing removed",
+  voladorCapped.length === volador.length && new Set(voladorCapped).size === volador.length);
+
+// A strong match from a museum that has had its 3 cards waits for the next
+// block; the cards behind it (here a strong and a partial match from other
+// places) move up one place each.
 const mixed = [
   ...Array.from({ length: 4 }, (_, i) => ({ id: `photo-${i}`, institution: "Museum of Ethnography", tier: "strong" })),
   { id: "strong-elsewhere", institution: "Library A", tier: "strong" },
   { id: "partial-elsewhere", institution: "Library B", tier: "other" },
 ];
-check("institution cap: only strong matches move ahead of a held-back card",
+check("institution cap: a held-back card comes right after the block's other cards",
   relevance.limitPerInstitution(mixed).map((item) => item.id).join() ===
-    "photo-0,photo-1,photo-2,strong-elsewhere,photo-3,partial-elsewhere");
+    "photo-0,photo-1,photo-2,strong-elsewhere,partial-elsewhere,photo-3");
 
 // ---------- Fair merging ----------
 // A strong match that lost most of its points (score below 2, e.g. a 2019
@@ -108,6 +129,156 @@ const archiveB = [
 const merged = relevance.mergeFairly([archiveA, archiveB], takeTurns).map((item) => item.id).join();
 check(`fair merge: low-scoring strong match waits for round 2 (${merged})`,
   merged === "A-good,B-good-1,B-good-2,A-late-article,B-partial");
+
+// A guaranteed slot goes only to a partial match with every search word in
+// its title or subjects. For "suffrage parade", an Italian newsreel about
+// Shanghai has both words, but only far apart in a long shot list.
+const suffrage = relevance.readSearch("suffrage parade");
+const scoreList = (list) => list.map((item, i) => ({ ...item, ...relevance.scoreResult(item, suffrage, i, list.length) }));
+const dplaSuffrage = scoreList(Array.from({ length: 4 }, (_, i) => (
+  { id: `dpla-${i}`, title: `Suffrage parade ${i}`, type: "Image", institution: `Library ${i}` })));
+const europeanaSuffrage = scoreList([
+  { id: "shanghai-newsreel", title: "Giornate di fuoco a Shangai", type: "Film/Video", institution: "Cinecittà - Luce",
+    subjects: ["Documentary film"],
+    description: "A Shinto ceremony takes place in suffrage of the dead. ... 195 - military parade, a ward of soldiers" },
+  { id: "parade-for-suffrage", title: "Parade for woman suffrage, Copenhagen", type: "Image", institution: "Workers Museum" },
+]);
+check("fair share: the newsreel is a partial match with all words (in its description)",
+  europeanaSuffrage[0].tier === "other" && europeanaSuffrage[0].score >= 2 && !europeanaSuffrage[0].allWordsInTitleOrSubjects);
+check("fair share: words in a different order in the title count as all words",
+  europeanaSuffrage[1].tier === "other" && europeanaSuffrage[1].allWordsInTitleOrSubjects);
+const suffrageOrder = relevance.mergeFairly([dplaSuffrage, europeanaSuffrage], takeTurns).map((item) => item.id);
+check(`fair share: the titled partial match gets the guaranteed slot, the newsreel doesn't (${suffrageOrder.join()})`,
+  suffrageOrder.indexOf("parade-for-suffrage") === 1 && suffrageOrder.indexOf("shanghai-newsreel") === 5);
+
+// Round 2 has a floor: a partial match scoring below 0 (a 2018 French text
+// scoring -2.5 for "gold rush letters") no longer takes its archive's turn
+// ahead of other archives' partial matches; it waits for round 3, where the
+// archives take turns again (it stays ahead of its own archive's weak matches).
+const goldDpla = [
+  { id: "dpla-strong", tier: "strong", score: 9, type: "Text", institution: "D1" },
+  { id: "dpla-letter-1", tier: "other", score: 1.7, type: "Text", institution: "D2" },
+  { id: "dpla-letter-2", tier: "other", score: 1.6, type: "Text", institution: "D3" },
+  { id: "dpla-weak", tier: "weak", score: 0.9, type: "Text", institution: "D4" },
+];
+const goldEuropeana = [
+  { id: "eur-strong", tier: "strong", score: 5, type: "Text", institution: "E1" },
+  { id: "eur-2018-text", tier: "other", score: -2.5, type: "Text", institution: "E2" },
+  { id: "eur-weak", tier: "weak", score: 0.5, type: "Text", institution: "E3" },
+];
+const goldOrder = relevance.mergeFairly([goldDpla, goldEuropeana], takeTurns).map((item) => item.id).join();
+check(`round 2 floor: a partial match scoring below 0 waits for round 3 (${goldOrder})`,
+  goldOrder === "dpla-strong,eur-strong,dpla-letter-1,dpla-letter-2,dpla-weak,eur-2018-text,eur-weak");
+
+// The period: strong matches mostly from 1913-1915. The 1820 "Memoirs of the
+// Mexican Revolution" (about Mexico's war of independence) is very far
+// outside it; a 1940 photo is outside it but less than 30 years away.
+const periodItems = [
+  ...[1913, 1913, 1914, 1914, 1915, 1915].map((year) => ({ date: String(year), tier: "strong", type: "Image", score: 8 })),
+  { id: "memoirs", date: "1820", tier: "strong", type: "Text", score: 6 },
+  { id: "photo-1940", date: "1940", tier: "strong", type: "Image", score: 6 },
+];
+const core = relevance.applyPeriod(periodItems, {});
+const memoirsItem = periodItems.find((item) => item.id === "memoirs");
+const photo1940 = periodItems.find((item) => item.id === "photo-1940");
+check(`period: core 1913-1915 (${core && `${core.start}-${core.end}`})`, core && core.start === 1913 && core.end === 1915);
+check("period: the 1820 memoirs are outside and very far outside", memoirsItem.outsidePeriod && memoirsItem.farOutsidePeriod && memoirsItem.score === 3);
+check("period: a 1940 photo loses points but isn't very far outside", photo1940.outsidePeriod && !photo1940.farOutsidePeriod && photo1940.score === 3);
+
+// A strong match very far outside the period waits for round 2, but stays
+// above partial and weak matches from its own archive. One only somewhat
+// outside it keeps its place in round 1 (with fewer points).
+const revolutionA = [
+  { id: "A-1913-photo", tier: "strong", score: 8, type: "Image", institution: "A1" },
+  { id: "A-1820-memoirs", tier: "strong", score: 3, outsidePeriod: true, farOutsidePeriod: true, type: "Image", institution: "A2" },
+  { id: "A-partial", tier: "other", score: 2.5, type: "Image", institution: "A3" },
+  { id: "A-weak", tier: "weak", score: 1, type: "Image", institution: "A4" },
+];
+const revolutionB = [
+  { id: "B-photo-1", tier: "strong", score: 7, type: "Image", institution: "B1" },
+  { id: "B-photo-2", tier: "strong", score: 6, type: "Image", institution: "B2" },
+  { id: "B-weak", tier: "weak", score: 1, type: "Image", institution: "B3" },
+];
+const revolutionOrder = relevance.mergeFairly([revolutionA, revolutionB], takeTurns).map((item) => item.id).join();
+check(`far outside the period: a strong match waits for round 2, above partial and weak matches (${revolutionOrder})`,
+  revolutionOrder === "A-1913-photo,B-photo-1,B-photo-2,A-1820-memoirs,A-partial,A-weak,B-weak");
+const voladorA = [
+  { id: "A-1935-photo", tier: "strong", score: 8, type: "Image", institution: "A1" },
+  { id: "A-1908-market", tier: "strong", score: 4, outsidePeriod: true, type: "Image", institution: "A2" },
+];
+const voladorOrder = relevance.mergeFairly([voladorA, revolutionB], takeTurns).map((item) => item.id).join();
+check(`somewhat outside the period: a strong match stays in round 1 (${voladorOrder})`,
+  voladorOrder === "A-1935-photo,B-photo-1,A-1908-market,B-photo-2,B-weak");
+
+// ---------- Grouping near-duplicates (server.js) ----------
+// server.js starts the website as soon as it is loaded, so this check copies
+// just the grouping code out of it (from MONTH_NAMES to the end of
+// groupSimilar) and runs that.
+
+const fs = require("fs");
+const path = require("path");
+const { yearRange } = require("../dates");
+const serverCode = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+const groupingStart = serverCode.indexOf("const MONTH_NAMES");
+const groupingEnd = serverCode.indexOf("\n}\n", serverCode.indexOf("function groupSimilar(")) + 3;
+const { groupSimilar } = new Function("yearRange", serverCode.slice(groupingStart, groupingEnd) + "\nreturn { groupSimilar };")(yearRange);
+const groupTitles = (items) => groupSimilar(items, { siteSearch: "" }, "test")
+  .map((card) => card.title + (card.similarCount ? ` (+${card.similarCount})` : ""));
+
+// Copies of the same book at two institutions, printed over 1820-21.
+const memoirs = groupTitles([
+  { title: "Memoirs Of The Mexican Revolution ...", date: "1820", type: "Text", institution: "Austrian National Library" },
+  { title: "Memoirs of the Mexican Revolution : including a narrative of the expedition of general Xavier Mina..", date: "1820", type: "Text", institution: "IURIS Digital" },
+  { title: "Memoirs of the Mexican revolution including a narrative of the expedition of general Xavier Mina. 1", date: "1821", type: "Text", institution: "Austrian National Library" },
+  { title: "Memoirs of the Mexican revolution including a narrative of the expedition of general Xavier Mina. 2", date: "1821", type: "Text", institution: "Austrian National Library" },
+]);
+check(`grouping: four copies of the 1820-21 Memoirs become one card (${memoirs.join(" | ")})`,
+  memoirs.length === 1 && memoirs[0].endsWith("(+3)"));
+const yankee = groupTitles([
+  { title: "A Yankee trader in the gold rush; the letters of Franklin A. Buck", date: "1930", type: "Text", institution: "University of Virginia" },
+  { title: "A Yankee trader in the gold rush : the letters of Franklin A. Buck", date: "1930-01-01T00:00:00Z", type: null, institution: "Boston Public Library" },
+]);
+check("grouping: the same 1930 book at two libraries (one with no type) becomes one card", yankee.length === 1);
+
+// Things that must stay apart.
+const apart = [
+  ["different 1970 photos whose captions start the same way", [
+    { title: "Members of the Black Panther Party are met on the State Capitol steps", date: "1970", type: "Image", institution: "Library of Congress, Prints and Photographs Division" },
+    { title: "Members of the Black Panther Party are met at the airport", date: "1970", type: "Image", institution: "Library of Congress, Prints and Photographs Division" },
+  ]],
+  ["two letters from the same writer and place to different people", [
+    { title: "Benjamin Y. Mellor, San Francisco, California, to Samuel Mellor", date: "1852", type: "Text", institution: "Marietta College" },
+    { title: "Benjamin Y. Mellor, San Francisco, California, to his father Samuel Mellor", date: "1852", type: "Text", institution: "Marietta College" },
+  ]],
+  ["newspapers with the same name from two institutions", [
+    { title: "Gold Hill daily news (Gold Hill, N.T. [Nev.]), July 21, 1870", date: "1870-07-21", type: "Newspaper", institution: "Library A" },
+    { title: "Gold Hill daily news (Gold Hill, N.T. [Nev.]), May 13, 1871", date: "1871-05-13", type: "Newspaper", institution: "Library B" },
+  ]],
+  ["two editions printed years apart", [
+    { title: "The Mexican side of the Texan revolution [1836] by the chief Mexican participants", date: "[c1926]", type: "Text", institution: "New York Public Library" },
+    { title: "The Mexican side of the Texan revolution by the chief Mexican participants", date: "[c1928]", type: "Text", institution: "University of Virginia" },
+  ]],
+  ["copies without readable years", [
+    { title: "Memoirs of the Mexican Revolution including a narrative", date: null, type: "Text", institution: "Library A" },
+    { title: "Memoirs of the Mexican Revolution including a narrative", date: "n.d.", type: "Text", institution: "Library B" },
+  ]],
+  ["short titles (fewer than 5 words) at two institutions", [
+    { title: "Black Panthers", date: "1969", type: "Text", institution: "Library A" },
+    { title: "Black Panthers", date: "1970", type: "Text", institution: "Library B" },
+  ]],
+];
+for (const [name, items] of apart) {
+  check(`grouping: stay apart: ${name}`, groupTitles(items).length === items.length);
+}
+
+// The earlier rules still work: one museum's 1913 photos with shuffled
+// keyword titles share a day-level date, so they group.
+const swedish = groupTitles([
+  { title: "revolution, interiör, fotografi, photograph", date: "1913-02-09–1913-02-19", type: "Image", institution: "Museum of Ethnography" },
+  { title: "soldater, revolution, kanoner, fotografi", date: "1913-02-09–1913-02-19", type: "Image", institution: "Museum of Ethnography" },
+  { title: "gata, revolution, byggnad, fotografi, photograph", date: "1913-02-09–1913-02-19", type: "Image", institution: "Museum of Ethnography" },
+]);
+check("grouping: photos from one trip with the same day-level date still group", swedish.length === 1 && swedish[0].endsWith("(+2)"));
 
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);

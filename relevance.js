@@ -39,20 +39,34 @@ const WEIGHTS = {
 
 // How far outside the core period (in years) a date can be before it counts as "outside".
 const PERIOD_MARGIN_YEARS = 15;
+// A strong match dated more than this many years from the core period is
+// probably about another period (the 1820 "Memoirs of the Mexican
+// Revolution", about Mexico's war of independence, for a 1913-1915 core), so
+// it waits for round 2 in mergeFairly. Between PERIOD_MARGIN_YEARS and this,
+// it only loses points: the core period is a guess, and for a topic with no
+// single period ("volador", core 1935-1947) a 1908 photo of Mexico City's
+// Volador market is still one of the best matches.
+const FAR_OUTSIDE_YEARS = 30;
 // At most this many cards from one institution in each block of BLOCK_SIZE
 // cards, for the first INSTITUTION_CAP_BLOCKS blocks (cards 1-50). See
 // limitPerInstitution.
 const PER_INSTITUTION_PER_BLOCK = 3;
 const BLOCK_SIZE = 10;
 const INSTITUTION_CAP_BLOCKS = 5;
-// Every archive gets at least this many cards in the first round, even if it
-// has no strong matches (e.g. Danish photos titled "Kvindetog" for
-// "suffrage parade"), so no archive disappears from the top of the list.
+// An archive with fewer than this many strong matches may fill the gap in
+// the first round with its best partial matches, so it doesn't disappear
+// from the top of the list...
 const FAIR_SHARE = 2;
-// ...but only partial matches scoring at least this much get that guaranteed
-// slot, so a poor match (a 2018 French text for "gold rush letters") isn't
-// pushed up just to fill it.
+// ...but only with partial matches that have all your search words in their
+// title or subjects and score at least this much, so a poor match isn't
+// pushed up just to fill the slot (see canFillFairShare). An archive with no
+// such matches simply appears further down.
 const FAIR_SHARE_MIN_SCORE = 2;
+// Partial matches scoring below this wait until after the other partial
+// matches, with the results that match none of your words (round 3 in
+// mergeFairly). A 2018 French text scoring -2.5 for "gold rush letters"
+// was #9 before this.
+const ROUND_TWO_MIN_SCORE = 0;
 // A mix of formats near the top: within the first VARIETY_TOP cards, no more
 // than two of the same kind in a row while a good match of another kind is
 // waiting. Archives hold far more photos than documents, so without this the
@@ -156,7 +170,8 @@ function readSearch(query) {
 
 // ---------- Scoring one result ----------
 
-// Returns the points for one result and its tier:
+// Returns the points for one result, its tier, and allWordsInTitleOrSubjects
+// (used by mergeFairly, see canFillFairShare). Tiers:
 //   "strong": your whole search phrase appears in its title, subjects or description
 //             (and it isn't a web page)
 //   "other":  some of your words appear, or it's a newspaper page (those match
@@ -178,6 +193,10 @@ function scoreResult(item, search, position, listLength) {
   const coverage = search.topic.length
     ? search.topic.filter((w) => everything.has(w)).length / search.topic.length
     : 0;
+  // Every search word in the title or subject headings, the parts of a record
+  // that say what it is about (a long description can mention anything).
+  const headingWords = new Set([...titleWords, ...allSubjectWords]);
+  const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every((w) => headingWords.has(w));
 
   let score = 0;
   if (inSubjects) score += WEIGHTS.phraseInSubjects;
@@ -206,7 +225,7 @@ function scoreResult(item, search, position, listLength) {
   let tier = "weak";
   if (phraseFound && !WEB_TYPES.has(item.type)) tier = "strong";
   else if (coverage > 0 || item.type === "Newspaper") tier = "other";
-  return { score, tier };
+  return { score, tier, allWordsInTitleOrSubjects };
 }
 
 // ---------- The period signal ----------
@@ -244,37 +263,67 @@ function applyPeriod(items, range) {
       item.outsidePeriod = true; // never pulled up for variety (see mixFormats)
     }
     if (after && SECONDARY_IF_LATER.has(item.type)) item.score += WEIGHTS.laterSecondary;
+    // Very far away: a strong match waits for round 2 (see splitIntoRounds).
+    const farBefore = itemYears.end < core.start - FAR_OUTSIDE_YEARS;
+    const farAfter = itemYears.start > core.end + FAR_OUTSIDE_YEARS;
+    if (farBefore || farAfter) item.farOutsidePeriod = true;
   }
   return core;
 }
 
 // ---------- Merging the archives fairly ----------
 
-// Each archive's list is already sorted by score. Three rounds, each taking
-// turns across archives:
-//   1. strong matches, plus each archive's best partial matches if it has
-//      fewer than FAIR_SHARE strong ones (so every archive shows up near the top)
-//   2. the rest of the partial matches, led by any strong matches that lost
-//      so many points (e.g. a 2019 article for "mexican revolution", far
-//      outside the period) that they score below FAIR_SHARE_MIN_SCORE
-//   3. results that match none of your words
+// Each archive's list is already sorted by score. It is split into three
+// rounds (see splitIntoRounds), and in each round the archives take turns.
 // Nothing is removed.
 function mergeFairly(lists, takeTurns) {
   const rounds = [[], [], []];
   for (const list of lists) {
-    const isHighEnough = (item) => item.score >= FAIR_SHARE_MIN_SCORE;
-    const strong = list.filter((item) => item.tier === "strong" && isHighEnough(item));
-    const lowStrong = list.filter((item) => item.tier === "strong" && !isHighEnough(item));
-    const other = list.filter((item) => item.tier === "other");
-    const weak = list.filter((item) => item.tier === "weak");
-    const promoted = other
-      .filter(isHighEnough)
-      .slice(0, Math.max(0, FAIR_SHARE - strong.length));
-    rounds[0].push([...strong, ...promoted]);
-    rounds[1].push([...lowStrong, ...other.filter((item) => !promoted.includes(item))]);
-    rounds[2].push(weak);
+    splitIntoRounds(list).forEach((part, i) => rounds[i].push(part));
   }
   return limitPerInstitution(mixFormats(rounds.flatMap((round) => takeTurns(round))));
+}
+
+// One archive's list, split into the three rounds:
+//   1. its strong matches, plus its best partial matches if it has fewer
+//      than FAIR_SHARE strong ones (so every archive shows up near the top)
+//   2. strong matches held back from round 1, then the other partial matches.
+//      Held back: strong matches that lost so many points that they score
+//      below FAIR_SHARE_MIN_SCORE (a 2019 article for "mexican revolution"),
+//      and strong matches dated more than FAR_OUTSIDE_YEARS from the period
+//      (the 1820 "Memoirs of the Mexican Revolution"). They are real sources,
+//      often for another period, so they still come before this archive's
+//      other partial matches and before every result in round 3.
+//   3. partial matches scoring below ROUND_TWO_MIN_SCORE (a 2018 French text
+//      scoring -2.5 for "gold rush letters"), then results that match none
+//      of your words
+function splitIntoRounds(list) {
+  const strong = list.filter((item) => item.tier === "strong");
+  const other = list.filter((item) => item.tier === "other");
+  const weak = list.filter((item) => item.tier === "weak");
+
+  const topStrong = strong.filter((item) => item.score >= FAIR_SHARE_MIN_SCORE && !item.farOutsidePeriod);
+  const heldBackStrong = strong.filter((item) => !topStrong.includes(item));
+  const promoted = other.filter(canFillFairShare).slice(0, Math.max(0, FAIR_SHARE - topStrong.length));
+  const restOther = other.filter((item) => !promoted.includes(item));
+  const okOther = restOther.filter((item) => item.score >= ROUND_TWO_MIN_SCORE);
+  const poorOther = restOther.filter((item) => item.score < ROUND_TWO_MIN_SCORE);
+
+  return [
+    [...topStrong, ...promoted],
+    [...heldBackStrong, ...okOther],
+    [...poorOther, ...weak],
+  ];
+}
+
+// May this partial match take one of its archive's guaranteed FAIR_SHARE
+// slots? Only if it has enough points AND every search word in its title or
+// subject headings (in any order, e.g. "Parade for woman suffrage"). Having
+// them somewhere isn't enough: an Italian newsreel about Shanghai was #2 for
+// "suffrage parade" because its 25,000-character shot list mentions a
+// ceremony "in suffrage of the dead" and, much later, a "military parade".
+function canFillFairShare(item) {
+  return item.allWordsInTitleOrSubjects && item.score >= FAIR_SHARE_MIN_SCORE;
 }
 
 // See VARIETY_TOP above. Walks down the list; when the last two cards are the
@@ -300,16 +349,17 @@ function mixFormats(list) {
   return result;
 }
 
-// Variety by institution: the list is read in blocks of up to 10 cards, up
-// to card 50. Once one institution has 3 strong matches in a block, its
-// next strong matches wait and are placed after that block, ahead of the
-// cards that come after them. Without this, one museum's dozens of
-// near-identical photos could fill the second and third pages.
-// Only strong matches are held back, and only other strong matches may move
-// ahead of them: the cap is for variety among good matches, so it never puts
-// a poorer match above a good one. (A block ends early when the next card
-// is a poorer match and something is waiting.) Nothing is removed, and cards
-// with no institution are never held back.
+// Variety by institution: cards 1-10, 11-20, ... up to card 50 are read as
+// blocks of 10. Once one institution has 3 cards in a block, its next cards
+// wait and are placed at the start of the next block, ahead of the cards
+// that come after them. Without this, one museum's dozens of near-identical
+// photos (Museum of Ethnography for "volador") filled the second and third
+// pages. The cap counts every card, whatever its tier.
+// Nothing is removed. Cards with no institution are never held back, and if
+// a block can't be filled from other institutions, the waiting cards fill it.
+// (Before: only strong matches counted, and a block could end early, so the
+// blocks drifted away from cards 1-10, 11-20, ... and one institution could
+// get 6 of the cards a visitor saw on one page of 10.)
 function limitPerInstitution(list) {
   let pending = [...list];
   const result = [];
@@ -321,32 +371,27 @@ function limitPerInstitution(list) {
   return [...result, ...pending];
 }
 
-// Takes up to BLOCK_SIZE cards for one block, in order, holding back strong
-// matches from an institution that already has its share in this block.
-// Always takes at least the first card, so limitPerInstitution always finishes.
+// Takes BLOCK_SIZE cards for one block (or all that are left), in order,
+// holding back cards from an institution that already has its share in
+// this block.
 function fillBlock(pending) {
   const taken = [];
   const waiting = [];
   const counts = {};
-  let finished = false;
   for (const item of pending) {
     const name = item.institution;
-    const strong = item.tier === "strong";
     const full = taken.length >= BLOCK_SIZE;
-    const poorerThanWaiting = !strong && waiting.length > 0;
-    if (finished || full || poorerThanWaiting) {
-      finished = true;
-      waiting.push(item); // the block is finished; the rest keep their order
-      continue;
-    }
-    const overCap = strong && name && (counts[name] || 0) >= PER_INSTITUTION_PER_BLOCK;
-    if (overCap) {
+    const overCap = name && (counts[name] || 0) >= PER_INSTITUTION_PER_BLOCK;
+    if (full || overCap) {
       waiting.push(item);
       continue;
     }
-    if (strong && name) counts[name] = (counts[name] || 0) + 1;
+    if (name) counts[name] = (counts[name] || 0) + 1;
     taken.push(item);
   }
+  // Too few cards from other places: the held-back cards fill the block, so
+  // every block (and so every page of 10) stays exactly 10 cards long.
+  while (taken.length < BLOCK_SIZE && waiting.length) taken.push(waiting.shift());
   return { taken, waiting };
 }
 
