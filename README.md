@@ -9,20 +9,19 @@ The site does not host or copy any documents. It sends each search to the archiv
 - **Digital Public Library of America (DPLA)**: working
 - **Library of Congress**: working
 - **Europeana**: working
+- **National Archives (NARA Catalog)**: working
 
 ## Status
 
 Early development. Working now:
 
-- One search across DPLA, the Library of Congress and Europeana, merged into a single list
+- One search across DPLA, the Library of Congress, Europeana and the National Archives, merged into a single list. Records DPLA also collects from the National Archives are shown once, from the National Archives itself.
 - A mix of material types (text, audio, film, images), with near-duplicates grouped
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
 - Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`; compare with `node tests/relevance-check.js after`).
 - An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
 - Result details: rest the pointer on a result (or click "Details ▾"; tap on phones) to see its creator, place, language, description with your search words highlighted, subject headings (click one to search for it) and collection.
-
 - Slow archives: if the Library of Congress doesn't answer in time, the results from the other archives are shown first. The server keeps working in the background (with one automatic retry for loc.gov), and a button appears on the page to add the late results if they arrive.
-
 - Cite and save: each result has a Chicago-style citation to copy, and a Save button. Saved sources (kept in your browser only) can be copied as a bibliography, downloaded for Zotero (.ris: in Zotero, File → Import) or as a spreadsheet (.csv).
 
 Next: deploy it as a public site, then request Europeana's project key.
@@ -30,14 +29,14 @@ Next: deploy it as a public site, then request Europeana's project key.
 ## Running it on your own computer
 
 1. Install [Node.js](https://nodejs.org) (LTS version).
-2. Create a file named `.env` with your keys, one per line: `DPLA_API_KEY=your-key-here` and `EUROPEANA_API_KEY=your-key-here` (Europeana is optional; without it the site searches the other two).
+2. Create a file named `.env` with your keys, one per line: `DPLA_API_KEY=your-key-here`, `EUROPEANA_API_KEY=your-key-here` and `NARA_API_KEY=your-key-here` (Europeana and the National Archives are optional; without a key, the site leaves that archive out).
 3. In this folder, run `npm start`, then open http://localhost:3000
 
 ## Deploying
 
 The site is one small Node server (`server.js`) with no add-ons to install. On a hosting service, set these as environment variables (the host's settings page, not a file you upload):
 
-- `DPLA_API_KEY` and `EUROPEANA_API_KEY`: your keys, as in `.env`. Never commit `.env`.
+- `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`: your keys, as in `.env`. Never commit `.env`.
 - `PORT`: the port the host tells the server to use. Most hosts set it for you.
 - `HOST=0.0.0.0`: lets visitors reach the server. Without it, the server only answers on the computer it runs on.
 - `TRUST_PROXY=1`: set this when the host puts its own "proxy" machine in front of the server (almost all do). The search limit then reads each visitor's real address instead of counting everyone as one visitor.
@@ -45,3 +44,11 @@ The site is one small Node server (`server.js`) with no add-ons to install. On a
 Choose a host that keeps one Node server running all the time (for example a Render or Railway web service, or a small virtual server), not "serverless functions" (Vercel or Netlify functions). The saved searches (the cache), the Library of Congress waiting line and its background retry, the progress line and the search limit all live in that one running server's memory. Serverless functions start fresh for each request, so none of that would work.
 
 The search limit is 120 new searches per 10 minutes per internet address, so a class on one campus network can search together. Repeats answered from the saved copy, progress checks and the "add them" button don't count. The numbers are explained in `server.js` ("A fair share for every visitor").
+
+### The National Archives' rules
+
+The National Archives' API terms differ from the other archives in three ways, and the site follows them:
+
+- **No saving its results.** Its answers are never kept in the cache; every search asks it fresh.
+- **A monthly limit.** The key allows 10,000 requests a month, and going over blocks it until the 1st. The site stops at 9,500 a month and 1,000 a day (change them with `NARA_MONTHLY_LIMIT` and `NARA_DAILY_LIMIT`), and keeps its count in `nara-usage.json` so a restart doesn't forget it. Some hosts erase files when the site is redeployed, which resets the count, so don't redeploy many times in a busy month. For a higher limit (150,000 a month), email Catalog_API@nara.gov once the site is public.
+- **A notice.** The footer and About page say: "This product uses the National Archives Catalog API but is not endorsed or certified by the National Archives and Records Administration." Its logo may not be used.

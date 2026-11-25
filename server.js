@@ -4,9 +4,9 @@
 //   1. Shows the search page (public/index.html) when you visit http://localhost:3000,
 //      and the site's other files in public/ (about page, robots.txt, icon)
 //   2. When the page asks for /api/search?q=something, it searches DPLA, the
-//      Library of Congress and Europeana at the same time, tidies up their
-//      answers, and merges them into one list.
-// The DPLA and Europeana keys stay here on the server; the web page never sees them.
+//      Library of Congress, Europeana and the National Archives at the same
+//      time, tidies up their answers, and merges them into one list.
+// The archives' keys stay here on the server; the web page never sees them.
 
 const http = require("http");
 const fs = require("fs");
@@ -293,7 +293,8 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
   const work = attempt
     .then((answer) => {
       // Answers with missing parts aren't saved, so the next search tries again.
-      if (!answer.incomplete) saveToCache(key, answer);
+      // Nor are answers from archives whose terms say not to (noCache).
+      if (!answer.incomplete && !source.noCache) saveToCache(key, answer);
       noteProgress(key, "ready");
       warnIfDataLooksOdd(source, answer.results);
       return answer;
@@ -895,6 +896,280 @@ async function searchEuropeanaByDate(query, range) {
   };
 }
 
+// ---------- National Archives (NARA) ----------
+// The U.S. National Archives Catalog: federal records (Congress, the courts,
+// government agencies) and the presidential libraries. It needs a key
+// (NARA_API_KEY in .env), sent in a header so it never appears in a link.
+//
+// Two of its rules differ from the other archives
+// (https://www.archives.gov/research/catalog/help/api):
+//   - "Please do not cache or store any content returned by the API." So its
+//     answers are never saved (noCache in SOURCES): every search asks it fresh.
+//   - Each key may make 10,000 requests a month; going over blocks the key
+//     until the 1st of the next month. So we count our own requests (see
+//     "Counting National Archives requests" below) and stop a little early.
+// The terms also ask sites to show a notice that the site uses the API but
+// isn't endorsed by NARA; it is in the page footer and on the About page.
+
+const NARA_KEY = process.env.NARA_API_KEY;
+const NARA_SEARCH_URL = "https://catalog.archives.gov/api/v2/records/search";
+// Only the parts of each record we use, so answers download faster.
+const NARA_FIELDS = [
+  "naId", "title", "levelOfDescription", "generalRecordsTypes", "productionDates",
+  "coverageStartDate", "coverageEndDate", "inclusiveStartDate", "inclusiveEndDate",
+  "ancestors", "digitalObjects.objectUrl", "digitalObjects.objectType",
+  "scopeAndContentNote", "useRestriction", "subjects", "dataControlGroup",
+].join(",");
+
+// The Archives' "type of materials" names -> our type labels. Its textual
+// records are mostly unpublished government files (letters, reports,
+// petitions, case files), so they get their own label, "Document".
+const NARA_TYPES = {
+  "textual records": "Document",
+  "photographs and other graphic materials": "Image",
+  "moving images": "Film/Video",
+  "sound recordings": "Audio",
+  "maps and charts": "Map",
+  "architectural and engineering drawings": "Drawing",
+  "data files": "Data",
+  "artifacts": "Object",
+};
+
+// One NARA date ({ year, month, day }, any part may be missing) as text:
+// "1914-05-06", "1914-05" or "1914".
+function naraDatePart(d) {
+  if (!d || !d.year) return null;
+  const two = (n) => String(n).padStart(2, "0");
+  if (!d.month) return String(d.year);
+  return d.day ? `${d.year}-${two(d.month)}-${two(d.day)}` : `${d.year}-${two(d.month)}`;
+}
+
+function naraSpan(start, end) {
+  const a = naraDatePart(start);
+  const b = naraDatePart(end);
+  if (!a || !b || a === b) return a || b;
+  return `${a}–${b}`;
+}
+
+// How many years a series may span for its dates to stand in for a record's
+// own date. A file from a 1957-1978 series is probably from those years; a
+// record group spanning 1789-2023 says nothing useful, so it counts as undated.
+const NARA_SERIES_MAX_YEARS = 30;
+
+// The record's date: when it was made, or the dates it covers. Many folders
+// ("file units") have no date of their own, only the dates of the series
+// they belong to; those are used when the series is short enough, and the
+// details panel says so (dateNote).
+function naraDate(r) {
+  const made = (r.productionDates || []).filter((d) => d && d.year)
+    .sort((x, y) => String(x.logicalDate).localeCompare(String(y.logicalDate)));
+  if (made.length) return { date: naraSpan(made[0], made[made.length - 1]) };
+  const covers = naraSpan(r.coverageStartDate, r.coverageEndDate) || naraSpan(r.inclusiveStartDate, r.inclusiveEndDate);
+  if (covers) return { date: covers };
+  const nearestFirst = [...(r.ancestors || [])].sort((x, y) => (x.distance || 0) - (y.distance || 0));
+  const dated = nearestFirst.find((a) => a.inclusiveStartDate && a.inclusiveStartDate.year);
+  if (!dated) return { date: null };
+  const start = dated.inclusiveStartDate.year;
+  const end = (dated.inclusiveEndDate && dated.inclusiveEndDate.year) || start;
+  if (end - start > NARA_SERIES_MAX_YEARS) return { date: null };
+  return {
+    date: start === end ? String(start) : `${start}–${end}`,
+    dateNote: `The record has no date of its own; this is the date of the ${dated.levelOfDescription === "series" ? "series" : "group of records"} it belongs to ("${dated.title}").`,
+  };
+}
+
+// A small preview picture. The Archives' images are full scans (often several
+// megabytes), so we ask its IIIF picture service (the same standard the
+// Library of Congress uses) for a copy at most 300 pixels wide or tall.
+const NARA_MEDIA_URL = "https://catalog.archives.gov/medialz/";
+function naraThumbnail(objects) {
+  const image = (objects || []).find(
+    (o) => o && /^image/i.test(o.objectType || "") && typeof o.objectUrl === "string" && o.objectUrl.startsWith(NARA_MEDIA_URL)
+  );
+  if (!image) return null;
+  let file = image.objectUrl.slice(NARA_MEDIA_URL.length);
+  try { file = decodeURIComponent(file); } catch { return null; }
+  return `https://catalog.archives.gov/iiif/3/${encodeURIComponent("lz/" + file)}/full/!300,300/0/default.jpg`;
+}
+
+// What the Archives says about using the record, in plain words.
+function naraRights(r) {
+  const use = r.useRestriction || {};
+  if (!use.status) return null;
+  if (/^unrestricted$/i.test(use.status)) return "No known restrictions on use (National Archives).";
+  const kinds = textList(use.specificUseRestrictions);
+  return [`Use restrictions: ${use.status}${kinds.length ? ` (${kinds.join(", ")})` : ""}.`, use.note].filter(Boolean).join(" ");
+}
+
+// The series a record belongs to, and its record group, which is how the
+// Archives files (and historians cite) its records:
+// "Photographs Used in Publications, Record Group 208".
+function naraCollection(r) {
+  const ancestors = r.ancestors || [];
+  const series = ancestors.find((a) => a.levelOfDescription === "series");
+  const group = ancestors.find((a) => a.levelOfDescription === "recordGroup" && a.recordGroupNumber);
+  const parts = [];
+  if (series && series.title) parts.push(series.title);
+  if (group) parts.push(`Record Group ${group.recordGroupNumber}`);
+  return parts.join(", ") || null;
+}
+
+// The office that holds the record. Presidential libraries and regional
+// archives are part of the National Archives, so their names get it in front:
+// "William J. Clinton Library" -> "National Archives, William J. Clinton Library".
+function naraInstitution(r) {
+  const unit = r.dataControlGroup && r.dataControlGroup.groupName;
+  if (!unit) return "National Archives";
+  return /national archives/i.test(unit) ? unit : `National Archives, ${unit}`;
+}
+
+function cleanNaraItem(r) {
+  const subjects = (r.subjects || []).filter((s) => s && typeof s.heading === "string");
+  const places = subjects.filter((s) => s.authorityType === "geographicPlaceName").map((s) => s.heading);
+  const rights = naraRights(r);
+  const { date, dateNote } = naraDate(r);
+  const naId = Number(r.naId);
+  return {
+    title: (typeof r.title === "string" && r.title.trim()) || "Untitled",
+    date,
+    dateNote: dateNote || null,
+    type: typeLabel(r.generalRecordsTypes, NARA_TYPES),
+    institution: naraInstitution(r),
+    thumbnail: naraThumbnail(r.digitalObjects),
+    rights,
+    rightsIsLink: false,
+    link: Number.isInteger(naId) && naId > 0 ? `https://catalog.archives.gov/id/${naId}` : null,
+    source: "National Archives",
+    // Used to rank results (relevance.js) and shown in the details panel.
+    subjects: subjects.filter((s) => s.authorityType !== "geographicPlaceName").map((s) => s.heading),
+    description: typeof r.scopeAndContentNote === "string" ? r.scopeAndContentNote : "",
+    formats: textList(r.generalRecordsTypes),
+    creator: "",
+    languages: [],
+    // The Archives names the office that collected a series, not who made
+    // each record (a 1913 photo filed by a 1940s agency), so no creator is shown.
+    creators: [],
+    citationCreators: [],
+    places: [...new Set(places)].slice(0, 2),
+    collection: naraCollection(r),
+  };
+}
+
+// ---------- Counting National Archives requests ----------
+// The key allows 10,000 requests a month (counted by the Archives, which
+// resets on the 1st, so we use Washington, D.C. time). We stop at 9,500 to
+// leave room for mistakes, and at 1,000 in one day, so one busy (or
+// misbehaving) day can't use up the whole month. The count is kept in
+// nara-usage.json, so restarting the server doesn't forget it.
+// To change the numbers, set NARA_MONTHLY_LIMIT / NARA_DAILY_LIMIT.
+const NARA_MONTHLY_LIMIT = Number(process.env.NARA_MONTHLY_LIMIT) || 9500;
+const NARA_DAILY_LIMIT = Number(process.env.NARA_DAILY_LIMIT) || 1000;
+const NARA_USAGE_FILE = path.join(__dirname, "nara-usage.json");
+
+function washingtonDate() {
+  // "2026-11-24" in Washington, D.C. (en-CA writes dates as year-month-day)
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+function readNaraUsage() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(NARA_USAGE_FILE, "utf8"));
+    if (saved && typeof saved.month === "string" && Number.isInteger(saved.monthCount)) return saved;
+  } catch {
+    // No file yet (or a damaged one): start counting from zero.
+  }
+  return { month: "", monthCount: 0, day: "", dayCount: 0 };
+}
+const naraUsage = readNaraUsage();
+
+// Count one request, or say why there's no room for it ("month", "day").
+function useNaraRequest() {
+  const today = washingtonDate();
+  const month = today.slice(0, 7);
+  if (naraUsage.month !== month) Object.assign(naraUsage, { month, monthCount: 0 });
+  if (naraUsage.day !== today) Object.assign(naraUsage, { day: today, dayCount: 0 });
+  if (naraUsage.monthCount >= NARA_MONTHLY_LIMIT) return "month";
+  if (naraUsage.dayCount >= NARA_DAILY_LIMIT) return "day";
+  naraUsage.monthCount++;
+  naraUsage.dayCount++;
+  try {
+    fs.writeFileSync(NARA_USAGE_FILE, JSON.stringify(naraUsage));
+  } catch (err) {
+    console.warn(`Couldn't save the National Archives request count: ${err.message}`);
+  }
+  return null;
+}
+
+async function naraRequest(params) {
+  const full = useNaraRequest();
+  if (full) {
+    console.warn(`National Archives requests: this ${full}'s limit is used up (${naraUsage.monthCount} this month, ${naraUsage.dayCount} today).`);
+    throw friendlyError(
+      full === "month"
+        ? "The National Archives is left out of searches until the 1st of next month: the site has used this month's share of requests its key allows."
+        : "The National Archives is left out of searches for the rest of today: the site has used today's share of the requests its key allows."
+    );
+  }
+  const url = new URL(NARA_SEARCH_URL);
+  for (const [name, value] of Object.entries(params)) {
+    if (value != null) url.searchParams.set(name, value);
+  }
+  return withTimeLimit(TIMEOUT_MS, async (signal) => {
+    const response = await fetch(url, {
+      headers: { "x-api-key": NARA_KEY, "Content-Type": "application/json", "User-Agent": USER_AGENT },
+      signal,
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw friendlyError("The National Archives rejected the API key. Check NARA_API_KEY in your .env file.");
+    }
+    if (response.status === 429) {
+      throw friendlyError("The National Archives isn't accepting more searches from this site right now. Try again later to include its results.");
+    }
+    if (!response.ok) {
+      console.error(`The National Archives answered with status ${response.status}`);
+      throw couldNotComplete("the National Archives");
+    }
+    return readJson(response, "the National Archives");
+  });
+}
+
+async function searchNara(query, range) {
+  const data = await naraRequest({
+    q: query,
+    availableOnline: "true", // only records with scans, photos or recordings you can see online
+    limit: RESULTS_PER_SOURCE,
+    sourceIncludes: NARA_FIELDS,
+    // The Archives' own date filter. It also checks the dates of the series a
+    // record belongs to, which is how most of its folders are dated.
+    startDate: range.from ? String(range.from) : null,
+    endDate: range.to ? String(range.to) : null,
+  });
+  // The answer comes wrapped: { body: { hits: { total, hits: [...] } }, ... }
+  const hits = ((data && data.body) || data || {}).hits || {};
+  let results = (hits.hits || [])
+    .map((hit) => hit && hit._source && hit._source.record)
+    .filter(Boolean)
+    .map(cleanNaraItem);
+
+  // Double-check with the same year reader the other archives use, so all
+  // archives follow one rule. Items without a usable date are kept aside.
+  const undatedItems = [];
+  if (range.from || range.to) {
+    results = results.filter((item) => {
+      const verdict = fitsRange(item.date, range);
+      if (verdict === null) undatedItems.push(item);
+      return verdict === true;
+    });
+  }
+
+  return {
+    total: (hits.total && hits.total.value) || 0,
+    results,
+    undated: undatedItems.length,
+    undatedResults: keepUndated(undatedItems),
+  };
+}
+
 // ---------- Searching everything and merging ----------
 
 // siteSearch: the archive's own search page, used for "see all similar items" links.
@@ -905,11 +1180,18 @@ const SOURCES = [
   // background (see trackSearch). Only loc.gov needs this.
   { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=", retryOnce: true },
   { name: "Europeana", inSentence: "Europeana", search: searchEuropeana, siteSearch: "https://www.europeana.eu/en/search?query=" },
+  // noCache: its terms don't allow saving its answers, so it is asked fresh every time.
+  { name: "National Archives", inSentence: "the National Archives", search: searchNara, siteSearch: "https://catalog.archives.gov/search?q=", noCache: true },
 ].filter((source) => {
-  // Europeana is optional: without a key, the site still works with the others.
-  if (source.name === "Europeana" && (!EUROPEANA_KEY || EUROPEANA_KEY.startsWith("paste-"))) {
-    console.warn("No Europeana key in .env, so Europeana is left out of searches.");
-    return false;
+  // Europeana and the National Archives are optional: without a key, the site
+  // still works with the others.
+  const optionalKeys = { "Europeana": EUROPEANA_KEY, "National Archives": NARA_KEY };
+  if (source.name in optionalKeys) {
+    const key = optionalKeys[source.name];
+    if (!key || key.startsWith("paste-")) {
+      console.warn(`No ${source.name} key in .env, so ${source.inSentence} is left out of searches.`);
+      return false;
+    }
   }
   return true;
 });
@@ -1078,6 +1360,26 @@ function takeTurns(lists) {
   return merged;
 }
 
+// DPLA also gathers records from the National Archives, so one record can
+// arrive twice: from the National Archives itself and through DPLA (both link
+// to catalog.archives.gov/id/<number>). Keep the National Archives' own copy,
+// which has more details (series, record group, dates), and drop the other.
+const NARA_RECORD_LINK = /^https?:\/\/catalog\.archives\.gov\/id\/(\d+)/i;
+function naraIdOf(link) {
+  const match = typeof link === "string" && link.match(NARA_RECORD_LINK);
+  return match ? match[1] : null;
+}
+function removeNaraCopies(scoredLists) {
+  const isNara = (list) => list.source.name === "National Archives";
+  const naraIds = new Set(
+    scoredLists.filter(isNara).flatMap((list) => list.items.map((item) => naraIdOf(item.link))).filter(Boolean)
+  );
+  if (naraIds.size === 0) return;
+  for (const list of scoredLists) {
+    if (!isNara(list)) list.items = list.items.filter((item) => !naraIds.has(naraIdOf(item.link)));
+  }
+}
+
 // range: { from, to } years; either can be null (no limit on that end).
 // includeUndated: with a date range, also show results that have no readable date.
 async function searchAll(query, range, includeUndated) {
@@ -1130,6 +1432,8 @@ async function searchAll(query, range, includeUndated) {
   } else if (undated > 0) {
     notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable date ${undated === 1 ? "was" : "were"} left out.`);
   }
+
+  removeNaraCopies(scoredLists);
 
   // Lower results dated far from the topic's core period (worked out across
   // all archives together), then sort each archive's list by score.
@@ -1228,8 +1532,11 @@ function overSearchLimit(address) {
 // Will this search send a request to at least one archive? Not if every
 // archive's answer is saved in the cache, or already on its way for someone
 // else (then this search simply waits for that answer).
+// The National Archives is asked every time (its answers can't be saved), so
+// it isn't counted here; its own daily and monthly limits protect its key
+// (see "Counting National Archives requests").
 function reachesAnArchive(request) {
-  return SOURCES.some((source) => {
+  return SOURCES.filter((source) => !source.noCache).some((source) => {
     const key = searchKey(source, request.query, request.range);
     return !fromCache(key) && !inFlight.has(key);
   });

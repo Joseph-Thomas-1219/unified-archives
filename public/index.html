@@ -89,6 +89,7 @@
     .result h2 a { color: var(--accent); }
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
+    .nara-notice { display: block; margin-top: 6px; }
 
     /* ---------- Save and Cite ---------- */
     .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -321,18 +322,22 @@
       <span id="credits">
         Results from the <a href="https://dp.la">Digital Public Library of America</a>,
         the <a href="https://www.loc.gov">Library of Congress</a>,
-        and <a href="https://www.europeana.eu">Europeana</a>.
+        <a href="https://www.europeana.eu">Europeana</a>,
+        and the <a href="https://www.archives.gov">National Archives and Records Administration</a>.
       </span>
       This site does not host any documents; each record belongs to the institution listed.
       <a href="/about.html">About this site</a>.
+      <!-- Required by the National Archives' API terms. -->
+      <span class="nara-notice">This product uses the National Archives Catalog API but is not endorsed or certified by the National Archives and Records Administration.</span>
     </footer>
   </main>
 
   <script>
     // How each archive's name reads in a sentence, and its website's short name.
-    const inSentence = (source) => (source === "Library of Congress" ? "the Library of Congress" : source);
+    const IN_SENTENCE = { "Library of Congress": "the Library of Congress", "National Archives": "the National Archives" };
+    const inSentence = (source) => IN_SENTENCE[source] || source;
     const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-    const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana" };
+    const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana", "National Archives": "the National Archives Catalog" };
 
     // Each archive's own search page, for "See all on ..." links.
     const ARCHIVES = [
@@ -342,6 +347,8 @@
         searchPage: (words) => "https://www.loc.gov/search/?q=" + encodeURIComponent(words) },
       { name: "Europeana", fullName: "Europeana", home: "https://www.europeana.eu",
         searchPage: (words) => "https://www.europeana.eu/en/search?query=" + encodeURIComponent(words) },
+      { name: "National Archives", fullName: "National Archives and Records Administration", home: "https://www.archives.gov",
+        searchPage: (words) => "https://catalog.archives.gov/search?q=" + encodeURIComponent(words) },
     ];
 
     const form = document.getElementById("search-form");
@@ -855,7 +862,7 @@
       const byCount = (counts) => [...counts.entries()].sort((a, b) => b[1] - a[1]);
       facets.appendChild(chipGroup("Type of material", "type", byCount(countBy("type", (i) => [typeOf(i)]))));
       facets.appendChild(decadeGroup());
-      const sourceOrder = ["DPLA", "Library of Congress", "Europeana"];
+      const sourceOrder = ["DPLA", "Library of Congress", "Europeana", "National Archives"];
       const sources = [...countBy("source", (i) => [i.source]).entries()]
         .sort((a, b) => sourceOrder.indexOf(a[0]) - sourceOrder.indexOf(b[0]));
       facets.appendChild(chipGroup("Archive", "source", sources));
@@ -1456,8 +1463,9 @@
       "Image": "ART", "Object": "ART", "Text": "MANSCPT", "Manuscript": "MANSCPT", "Sheet music": "MANSCPT",
       "Book": "BOOK", "Newspaper": "NEWS", "Periodical": "MGZN", "Map": "MAP", "Audio": "SOUND",
       "Film/Video": "VIDEO", "Web page": "ELEC", "Web archive": "ELEC",
+      "Document": "MANSCPT", "Drawing": "ART", "Data": "DATA",
     };
-    const SOURCE_NAMES = { "DPLA": "Digital Public Library of America", "Library of Congress": "Library of Congress", "Europeana": "Europeana" };
+    const SOURCE_NAMES = { "DPLA": "Digital Public Library of America", "Library of Congress": "Library of Congress", "Europeana": "Europeana", "National Archives": "National Archives Catalog" };
 
     function toRIS(entries) {
       const oneLine = (v) => String(v).replace(/\s+/g, " ").trim();
@@ -1579,6 +1587,13 @@
         const p = document.createElement("p");
         p.className = "raw";
         p.textContent = `Date as the archive wrote it: ${item.date}`;
+        panel.appendChild(p);
+      }
+      // A date borrowed from the larger group of records (National Archives folders).
+      if (item.dateNote) {
+        const p = document.createElement("p");
+        p.className = "raw";
+        p.textContent = item.dateNote;
         panel.appendChild(p);
       }
       if (item.rights) {

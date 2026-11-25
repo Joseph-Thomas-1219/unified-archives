@@ -7,3 +7,6 @@ node_modules/
 
 # Separate working copies made for Claude agents
 .claude/worktrees/
+
+# The National Archives request count (see server.js)
+nara-usage.json

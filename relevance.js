@@ -113,7 +113,9 @@ const GENRES = [
 const GENRE_WORDS = new Set(GENRES.flatMap((g) => g.words));
 
 // Types that are usually primary sources, and subject words that signal one.
-const PRIMARY_TYPES = new Set(["Manuscript", "Newspaper", "Periodical", "Image", "Audio", "Film/Video", "Map", "Sheet music"]);
+// "Document" and "Drawing": the National Archives' unpublished government records
+// (letters, reports, petitions, case files) and architectural drawings.
+const PRIMARY_TYPES = new Set(["Manuscript", "Document", "Newspaper", "Periodical", "Image", "Audio", "Film/Video", "Map", "Sheet music", "Drawing"]);
 const PRIMARY_CUES = new Set([
   "correspondence", "letter", "diary", "manuscript", "source", "pamphlet", "broadside", "poster",
   "flyer", "leaflet", "speech", "interview", "photograph", "negative", "scrapbook", "ephemera",
@@ -123,7 +125,7 @@ const WEB_TYPES = new Set(["Web page", "Web archive", "Event", "Interactive"]);
 const SECONDARY_IF_LATER = new Set(["Book", "Text", "Audio", "Film/Video", "Web page", "Web archive"]);
 // For working out the period: types usually made AT the time (photos,
 // manuscripts, newspapers), not recordings or books often made later.
-const PERIOD_TYPES = new Set(["Image", "Manuscript", "Newspaper", "Periodical", "Map"]);
+const PERIOD_TYPES = new Set(["Image", "Manuscript", "Document", "Newspaper", "Periodical", "Map"]);
 
 // The same word in English and Spanish (after simplifying, see stem() and
 // plain()). Catalogs describe records in their own language, so a Spanish
