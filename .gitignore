@@ -10,3 +10,11 @@ node_modules/
 
 # The National Archives request count (see server.js)
 nara-usage.json
+
+# Personal working notes, kept on this computer only
+CLAUDE.md
+prompts/
+
+# Saved test searches: archive content (the National Archives' terms say not
+# to store its results), so they stay on this computer
+tests/results/

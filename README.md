@@ -18,7 +18,7 @@ Early development. Working now:
 - One search across DPLA, the Library of Congress, Europeana and the National Archives, merged into a single list. Records DPLA also collects from the National Archives are shown once, from the National Archives itself.
 - A mix of material types (text, audio, film, images), with near-duplicates grouped
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
-- Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`; compare with `node tests/relevance-check.js after`).
+- Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`). With the site running, `node tests/relevance-check.js some-label` saves the top results for six test searches to `tests/results/some-label.txt` (kept on your computer only) to compare before and after a change; `node tests/relevance-logic-check.js` and `node tests/dates-check.js` check the ranking rules and date reading without the internet.
 - An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
 - Result details: rest the pointer on a result (or click "Details ▾"; tap on phones) to see its creator, place, language, description with your search words highlighted, subject headings (click one to search for it) and collection.
 - Slow archives: if the Library of Congress doesn't answer in time, the results from the other archives are shown first. The server keeps working in the background (with one automatic retry for loc.gov), and a button appears on the page to add the late results if they arrive.
@@ -29,7 +29,7 @@ Next: deploy it as a public site, then request Europeana's project key.
 ## Running it on your own computer
 
 1. Install [Node.js](https://nodejs.org) (LTS version).
-2. Create a file named `.env` with your keys, one per line: `DPLA_API_KEY=your-key-here`, `EUROPEANA_API_KEY=your-key-here` and `NARA_API_KEY=your-key-here` (Europeana and the National Archives are optional; without a key, the site leaves that archive out).
+2. Copy `.env.example` to a new file named `.env` and paste your keys after the `=` signs: `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`. Europeana and the National Archives are optional; without a key, the site leaves that archive out. `.env` is never uploaded to GitHub.
 3. In this folder, run `npm start`, then open http://localhost:3000
 
 ## Deploying
