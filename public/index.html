@@ -779,6 +779,7 @@
     // across groups, all must match ("Text" AND "1910s").
     const filters = { type: new Set(), decade: new Set(), source: new Set(), language: new Set() };
     const NO_DATE = "No date";
+    const LONG_SPAN = "Spans many years";
     const NOT_STATED = "Not stated";
 
     function clearFilters() {
@@ -793,7 +794,7 @@
         type: new Set(allResults.map(typeOf)),
         source: new Set(allResults.map((item) => item.source)),
         language: new Set(allResults.flatMap(languagesOf)),
-        decade: new Set(allResults.flatMap((item) => (decadesOf(item).length ? decadesOf(item).map(String) : [NO_DATE]))),
+        decade: new Set(allResults.map(decadeOf)),
       };
       for (const [group, chosen] of Object.entries(filters)) {
         for (const value of [...chosen]) if (!present[group].has(value)) chosen.delete(value);
@@ -803,14 +804,16 @@
     const typeOf = (item) => item.type || "Unlabeled";
     const languagesOf = (item) => (item.languages && item.languages.length ? item.languages : [NOT_STATED]);
 
-    // The decades a result's dates touch: "1910-1925" -> 1910s, 1920s.
-    // A long span (a collection dated 1848-1957) counts in each decade it covers,
-    // like the date filter's overlap rule.
-    function decadesOf(item) {
-      if (!item.years) return [];
-      const list = [];
-      for (let d = Math.floor(item.years.start / 10) * 10; d <= item.years.end; d += 10) list.push(d);
-      return list;
+    // The one decade a result counts in, so the chart counts each result once:
+    // the decade its date begins ("1914-1918" -> "1910"). Results dated across
+    // more than LONG_SPAN_YEARS (a collection dated 1848-1957, a record dated
+    // only "19th century") would pile up in their first decade, so they get a
+    // chip of their own instead. Results with no readable year: NO_DATE.
+    const LONG_SPAN_YEARS = 20;
+    function decadeOf(item) {
+      if (!item.years) return NO_DATE;
+      if (item.years.end - item.years.start > LONG_SPAN_YEARS) return LONG_SPAN;
+      return String(Math.floor(item.years.start / 10) * 10);
     }
 
     function matches(item, skipGroup) {
@@ -820,7 +823,7 @@
         check("type", [typeOf(item)]) &&
         check("source", [item.source]) &&
         check("language", languagesOf(item)) &&
-        check("decade", decadesOf(item).length ? decadesOf(item) : [NO_DATE])
+        check("decade", [decadeOf(item)])
       );
     }
 
@@ -919,9 +922,11 @@
     // including empty decades so gaps in the record are visible.
     function decadeGroup() {
       const box = facetBox("Decade, in these results");
-      const counts = countBy("decade", (i) => (decadesOf(i).length ? decadesOf(i) : [NO_DATE]));
+      const counts = countBy("decade", (i) => [decadeOf(i)]);
       const undated = counts.get(NO_DATE) || 0;
+      const longSpans = counts.get(LONG_SPAN) || 0;
       counts.delete(NO_DATE);
+      counts.delete(LONG_SPAN);
       const decades = [...counts.keys()].map(Number);
 
       if (decades.length) {
@@ -997,12 +1002,18 @@
         box.appendChild(chart);
       }
 
-      // Undated results get a chip of their own, so they can be found too.
-      if (undated) {
+      // Results dated across many years, and undated ones, get chips of their
+      // own, so they can be found too.
+      if (longSpans || undated) {
         const row = document.createElement("div");
         row.className = "chips";
         row.style.marginTop = "8px";
-        row.appendChild(chip("decade", NO_DATE, undated));
+        if (longSpans) {
+          const spans = chip("decade", LONG_SPAN, longSpans);
+          spans.title = `Dated across more than ${LONG_SPAN_YEARS} years, like a whole collection or a century`;
+          row.appendChild(spans);
+        }
+        if (undated) row.appendChild(chip("decade", NO_DATE, undated));
         box.appendChild(row);
       }
       return box;

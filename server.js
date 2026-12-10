@@ -154,6 +154,17 @@ function couldNotComplete(nameInSentence) {
   );
 }
 
+// When every archive fails at once with this, the site itself has lost its
+// internet connection (Node's fetch says "fetch failed" when it can't reach a
+// server at all: no connection, the address can't be looked up, ...).
+// Blaming each archive would be wrong, so the page gets one message instead.
+function isConnectionError(err) {
+  return Boolean(err && err.name === "TypeError" && /fetch failed/i.test(err.message));
+}
+const NO_CONNECTION =
+  "The site couldn't reach any of the archives just now, which usually means its internet connection " +
+  "dropped for a moment. Please try again in a minute.";
+
 // Read an archive's answer as JSON. If it sent something else (for example a
 // "you have been blocked" web page), report it in plain English instead of
 // showing visitors a technical error.
@@ -1452,9 +1463,11 @@ async function searchAll(query, range, includeUndated) {
       ? item.description.slice(0, 700).replace(/\s+\S*$/, "") + "…"
       : item.description,
   }));
+  // lostConnection: every archive failed because the site couldn't reach the internet.
+  const lostConnection = answers.every((answer) => answer.status === "rejected" && isConnectionError(answer.reason));
   // sources: every archive that was asked, so the page can name them.
   // stillComing: the archives the page should keep checking on.
-  return { results, counts, problems, stillComing, notes, period, sources: SOURCES.map((s) => s.name) };
+  return { results, counts, problems, stillComing, notes, period, lostConnection, sources: SOURCES.map((s) => s.name) };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
@@ -1656,7 +1669,8 @@ async function handleSearch(req, res, url) {
   // Every archive failed outright. (If one is still working in the
   // background, answer normally, so the page can wait for it.)
   if (combined.problems.length === SOURCES.length && combined.stillComing.length === 0) {
-    return sendJson(res, 502, { error: combined.problems.join(" "), sources: combined.sources });
+    const error = combined.lostConnection ? NO_CONNECTION : combined.problems.join(" ");
+    return sendJson(res, 502, { error, sources: combined.sources });
   }
   return sendJson(res, 200, combined);
 }

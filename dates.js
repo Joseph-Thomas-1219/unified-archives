@@ -6,6 +6,7 @@
 //   "1969/06/16"     -> 1969 to 1969
 //   "ca. 1906-1920"  -> 1906 to 1920
 //   "1848–1957"      -> 1848 to 1957
+//   "1914-18"        -> 1914 to 1918 (the second year shortened)
 //   "1960s"          -> 1960 to 1969
 //   "1800s"          -> 1800 to 1899 (the whole century)
 //   "19th century", "siglo XIX", "18--", "19XX" -> 1800 to 1899 / 1900 to 1999
@@ -13,7 +14,7 @@
 //   "Unknown", "nd"  -> null (no readable year)
 function yearRange(dateText) {
   if (typeof dateText !== "string") return null;
-  const years = [...plainYears(dateText), ...unclearYears(dateText)];
+  const years = [...plainYears(dateText), ...shortRangeYears(dateText), ...unclearYears(dateText)];
   if (years.length === 0) return null;
   return { start: Math.min(...years), end: Math.max(...years) };
 }
@@ -29,6 +30,24 @@ function plainYears(text) {
     // since the 21st century isn't over.)
     if (year % 100 === 0 && year < 2000) years.push(year + 99);
     else if (year % 10 === 0) years.push(year + 9); // a decade like "1960s"
+  }
+  return years;
+}
+
+// Ranges whose second year is shortened to two digits: "1914-18", "1861–65",
+// "1939/45". The shortened year takes the first year's century, and must come
+// after it. Two digits from 01 to 12 after a plain hyphen or slash usually
+// mean a month instead ("1914-05" is May 1914, as several archives write it),
+// so those are left alone. An en or em dash ("1910–12") is only used for
+// ranges, so it always counts. Full dates like "1913-02-09" are skipped.
+function shortRangeYears(text) {
+  const years = [];
+  for (const match of text.matchAll(/(?<!\d)(1\d{3}|20\d{2})\s?([-–—/])\s?(\d{2})(?!\d)(?!\s?[-/]\d)/g)) {
+    const start = Number(match[1]);
+    const twoDigits = Number(match[3]);
+    const end = Math.floor(start / 100) * 100 + twoDigits;
+    const couldBeMonth = twoDigits >= 1 && twoDigits <= 12 && (match[2] === "-" || match[2] === "/");
+    if (end > start && !couldBeMonth) years.push(end);
   }
   return years;
 }
