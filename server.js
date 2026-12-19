@@ -1075,7 +1075,10 @@ function cleanNaraItem(r) {
 // To change the numbers, set NARA_MONTHLY_LIMIT / NARA_DAILY_LIMIT.
 const NARA_MONTHLY_LIMIT = Number(process.env.NARA_MONTHLY_LIMIT) || 9500;
 const NARA_DAILY_LIMIT = Number(process.env.NARA_DAILY_LIMIT) || 1000;
-const NARA_USAGE_FILE = path.join(__dirname, "nara-usage.json");
+// On a host, set NARA_USAGE_FILE to a file on a permanent disk (for example
+// /var/data/nara-usage.json on Render), since hosts erase the app's own folder
+// on every restart or new version, which would reset the count.
+const NARA_USAGE_FILE = process.env.NARA_USAGE_FILE || path.join(__dirname, "nara-usage.json");
 
 function washingtonDate() {
   // "2026-11-24" in Washington, D.C. (en-CA writes dates as year-month-day)

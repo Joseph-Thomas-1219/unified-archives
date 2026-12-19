@@ -40,6 +40,9 @@ The site is one small Node server (`server.js`) with no add-ons to install. On a
 - `PORT`: the port the host tells the server to use. Most hosts set it for you.
 - `HOST=0.0.0.0`: lets visitors reach the server. Without it, the server only answers on the computer it runs on.
 - `TRUST_PROXY=1`: set this when the host puts its own "proxy" machine in front of the server (almost all do). The search limit then reads each visitor's real address instead of counting everyone as one visitor.
+- `NARA_USAGE_FILE`: where to keep the National Archives request count, on a disk the host doesn't erase (on Render: add a disk mounted at `/var/data`, then set `NARA_USAGE_FILE=/var/data/nara-usage.json`).
+
+Start command: `npm start` (it reads `.env` when there is one, and otherwise the host's settings). The Node version (24) is set in `.node-version`.
 
 Choose a host that keeps one Node server running all the time (for example a Render or Railway web service, or a small virtual server), not "serverless functions" (Vercel or Netlify functions). The saved searches (the cache), the Library of Congress waiting line and its background retry, the progress line and the search limit all live in that one running server's memory. Serverless functions start fresh for each request, so none of that would work.
 

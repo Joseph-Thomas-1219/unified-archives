@@ -4,9 +4,9 @@
   "description": "Free, noncommercial search across digital archives for primary sources.",
   "private": true,
   "scripts": {
-    "start": "node --env-file=.env server.js"
+    "start": "node --env-file-if-exists=.env server.js"
   },
   "engines": {
-    "node": ">=20.6"
+    "node": ">=24"
   }
 }
