@@ -2,6 +2,8 @@
 
 A free, noncommercial website where historians type one search and get primary sources from several digital archives in a single list.
 
+**Live site: https://unified-archives.onrender.com**
+
 The site does not host or copy any documents. It sends each search to the archives' public APIs, combines the results, and links every result back to the original record, crediting the archive and the holding institution.
 
 ## Sources
@@ -24,7 +26,7 @@ Early development. Working now:
 - Slow archives: if the Library of Congress doesn't answer in time, the results from the other archives are shown first. The server keeps working in the background (with one automatic retry for loc.gov), and a button appears on the page to add the late results if they arrive.
 - Cite and save: each result has a Chicago-style citation to copy, and a Save button. Saved sources (kept in your browser only) can be copied as a bibliography, downloaded for Zotero (.ris: in Zotero, File → Import) or as a spreadsheet (.csv).
 
-Next: deploy it as a public site, then request Europeana's project key.
+Deployed on Render (see "Deploying" below). Next: a ranking check across many searches, then request Europeana's project key and a higher National Archives limit.
 
 ## Running it on your own computer
 
