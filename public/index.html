@@ -88,6 +88,8 @@
     .result h2 { margin: 0 0 6px; font-size: 1.1rem; }
     .result h2 a { color: var(--accent); }
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
+    .from-line { color: var(--text); }
+    .folder-note { font-style: italic; }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
     .nara-notice { display: block; margin-top: 6px; }
 
@@ -1063,12 +1065,32 @@
         a.href = item.link;
         a.target = "_blank";
         a.rel = "noopener";
-        a.textContent = item.title;
+        a.textContent = item.cardTitle || item.title;
         heading.appendChild(a);
       } else {
-        heading.textContent = item.title;
+        heading.textContent = item.cardTitle || item.title;
       }
+      if (item.cardTitle) heading.title = item.title; // the whole title on hover
       text.appendChild(heading);
+
+      // Where a folder comes from ("From the series: ..."), for titles that
+      // are only a file number or that were long.
+      if (item.fromLine) {
+        const from = document.createElement("p");
+        from.className = "meta from-line";
+        from.textContent = item.fromLine;
+        text.appendChild(from);
+      }
+      // Folders: say so, and say when it matched only inside its scanned pages.
+      const folderNotes = [];
+      if (item.isFolder && item.folderLabel) folderNotes.push(item.folderLabel);
+      if (item.isFolder && item.tier === "weak") folderNotes.push("Matched only in scanned text");
+      if (folderNotes.length) {
+        const note = document.createElement("p");
+        note.className = "meta folder-note";
+        note.textContent = folderNotes.join(" · ");
+        text.appendChild(note);
+      }
 
       text.appendChild(makeDateLine(item));
       addMeta(text, "Held by", item.institution || "Unknown");

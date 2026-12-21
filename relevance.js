@@ -310,17 +310,18 @@ function applyPeriod(items, range) {
 // round, so the institution cap can't let a card from a later round jump
 // ahead (see fillBlock). Nothing is removed.
 function mergeFairly(lists, takeTurns) {
-  const rounds = [[], [], [], []]; // round 1, fallback round, round 2, round 3
+  const rounds = [[], [], [], [], []]; // round 1, fallback round, round 2, round 3, folders
   for (const list of lists) {
-    const [first, second, third] = splitIntoRounds(list);
+    const [first, second, third, folders] = splitIntoRounds(list);
     const fallback = first.length ? null : fallbackCard(second);
     rounds[0].push(first);
     rounds[1].push(fallback ? [fallback] : []);
     rounds[2].push(second.filter((item) => item !== fallback));
     rounds[3].push(third);
+    rounds[4].push(folders);
   }
   // Round numbers for the cap; the fallback round sits between 1 and 2.
-  const ROUND_NUMBERS = [1, 1.5, 2, 3];
+  const ROUND_NUMBERS = [1, 1.5, 2, 3, 4];
   rounds.forEach((round, i) => round.flat().forEach((item) => { item.round = ROUND_NUMBERS[i]; }));
   return limitPerInstitution(mixFormats(rounds.flatMap((round) => takeTurns(round))));
 }
@@ -347,10 +348,15 @@ function fallbackCard(roundTwo) {
 //   3. partial matches scoring below ROUND_TWO_MIN_SCORE (a 2018 French text
 //      scoring -2.5 for "gold rush letters"), then results that match none
 //      of your words
+//   4. folders of many scanned pages that match none of your words (they
+//      were found only inside their scanned text), after every other weak
+//      result, so they don't fill the places a single item could have had
+//      (an officer's personnel file for an influenza poster search)
 function splitIntoRounds(list) {
   const strong = list.filter((item) => item.tier === "strong");
   const other = list.filter((item) => item.tier === "other");
-  const weak = list.filter((item) => item.tier === "weak");
+  const weakFolders = list.filter((item) => item.tier === "weak" && item.isFolder);
+  const weak = list.filter((item) => item.tier === "weak" && !item.isFolder);
 
   const topStrong = strong.filter((item) => item.score >= FAIR_SHARE_MIN_SCORE && !item.farOutsidePeriod);
   const heldBackStrong = strong.filter((item) => !topStrong.includes(item));
@@ -363,6 +369,7 @@ function splitIntoRounds(list) {
     [...topStrong, ...promoted],
     [...heldBackStrong, ...okOther],
     [...poorOther, ...weak],
+    weakFolders,
   ];
 }
 
@@ -455,7 +462,9 @@ function fillBlock(pending) {
 // Sort one archive's list: strong matches first, then by points.
 function sortByScore(list) {
   const tierOrder = { strong: 0, other: 1, weak: 2 };
-  return [...list].sort((a, b) => tierOrder[a.tier] - tierOrder[b.tier] || b.score - a.score);
+  // A weak folder comes after the other weak results.
+  const rank = (item) => tierOrder[item.tier] + (item.tier === "weak" && item.isFolder ? 1 : 0);
+  return [...list].sort((a, b) => rank(a) - rank(b) || b.score - a.score);
 }
 
 module.exports = { readSearch, scoreResult, applyPeriod, sortByScore, mergeFairly, limitPerInstitution, WEIGHTS };

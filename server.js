@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { yearRange, fitsRange } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
+const { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, folderLabel } = require("./folders"); // folders, file codes, newspaper pages
 
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
@@ -672,9 +673,30 @@ function cleanLocItem(r) {
   const division = (r.partof || []).find((p) => typeof p === "string" && p.includes("division"));
   const rights = first(item.rights_advisory) || first(item.rights) || first(r.rights) || null;
   const thumb = safeLink(r.image_url);
+  const rawTitle = first(r.title) || "Untitled";
+
+  // A newspaper page: "Image 12 of The evening world (...), November 5, 1918"
+  // becomes "The Evening World (...), November 5, 1918, page 12". Its
+  // description is only the first words of the page's scanned text (often an
+  // advertisement), not the words you searched for, so it is not shown.
+  // (Getting the passage around the matched words takes one extra request
+  // per page, which the Library's limit doesn't allow.)
+  const isNewspaper = textList(r.original_format).includes("newspaper");
+  const title = isNewspaper ? rewriteNewspaperTitle(rawTitle) : rawTitle;
+
+  // A manuscript folder: the Library says it has pages inside ("segments").
+  const pages = Number(r.resources && r.resources[0] && r.resources[0].files);
+  const isFolder = !isNewspaper && r.hassegments === true && pages > 1;
+  // A long "collection; series; folder" title: the card leads with the part
+  // that says what the folder holds, and "From:" names the collection.
+  const longTitle = isFolder ? splitLongTitle(title) : null;
 
   return {
-    title: first(r.title) || "Untitled",
+    title,
+    cardTitle: longTitle ? longTitle.main : null,
+    fromLine: longTitle ? `From: ${longTitle.from}` : null,
+    isFolder,
+    folderLabel: isFolder ? folderLabel(pages) : null,
     date: cleanLocDate(first(r.dates)) || r.date || null,
     type: typeLabel(r.original_format, LOC_TYPES),
     institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
@@ -685,7 +707,7 @@ function cleanLocItem(r) {
     source: "Library of Congress",
     // Used to rank results (relevance.js):
     subjects: textList(r.subject),
-    description: textList(r.description).join(" "),
+    description: isNewspaper ? "" : textList(r.description).join(" "),
     formats: [...textList(r.original_format), ...textList(r.partof)],
     creator: textList(r.contributor).join("; "),
     languages: languageNames(r.language),
@@ -1110,14 +1132,34 @@ function naraInstitution(r) {
   return /national archives/i.test(unit) ? unit : `National Archives, ${unit}`;
 }
 
+// The name of the series a record is filed in ("Investigative Records
+// Relating to Mexican Neutrality Violations"), or failing that the collection.
+function naraSeriesName(r) {
+  const ancestors = r.ancestors || [];
+  const series = ancestors.find((a) => a.levelOfDescription === "series" && a.title);
+  if (series) return { name: series.title, isSeries: true };
+  const collection = ancestors.find((a) => a.levelOfDescription === "collection" && a.title);
+  return collection ? { name: collection.title, isSeries: false } : null;
+}
+
 function cleanNaraItem(r) {
   const subjects = (r.subjects || []).filter((s) => s && typeof s.heading === "string");
   const places = subjects.filter((s) => s.authorityType === "geographicPlaceName").map((s) => s.heading);
   const rights = naraRights(r);
   const { date, dateNote } = naraDate(r);
   const naId = Number(r.naId);
+  const title = (typeof r.title === "string" && r.title.trim()) || "Untitled";
+  // A folder ("file unit") with many scanned pages inside.
+  const pages = (r.digitalObjects || []).length;
+  const isFolder = r.levelOfDescription === "fileUnit" && pages > 1;
+  // A title that is only a file code says nothing, so the card also names
+  // the series the folder belongs to.
+  const where = looksLikeFileCode(title) ? naraSeriesName(r) : null;
   return {
-    title: (typeof r.title === "string" && r.title.trim()) || "Untitled",
+    title,
+    fromLine: where ? `${where.isSeries ? "From the series" : "From"}: ${where.name}` : null,
+    isFolder,
+    folderLabel: isFolder ? folderLabel(pages) : null,
     date,
     dateNote: dateNote || null,
     type: typeLabel(r.generalRecordsTypes, NARA_TYPES),
@@ -1344,7 +1386,9 @@ function hasDayOrMonth(date) {
 function groupingKeys(item) {
   const keys = [];
   const title = groupingTitle(item.title);
-  if (title) keys.push(`title|${title}|${item.institution}`);
+  // Folders titled only by a file code ("232-101 THRU 232-139") also need the
+  // same series, or unrelated ones would be grouped together.
+  if (title) keys.push(`title|${title}|${item.institution}|${item.fromLine || ""}`);
   // Different newspapers printed on the same day are different sources, so
   // newspapers are only grouped by title (their pages share one).
   if (hasDayOrMonth(item.date) && item.type !== "Newspaper") {
