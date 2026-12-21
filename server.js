@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
+const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
 
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
@@ -69,7 +70,7 @@ function languageNames(value) {
     .flatMap((v) => v.split(/[;,]/)) // "English ; Spanish" -> two languages
     .map((v) => v.trim().toLowerCase())
     .filter((v) => v && !NO_LANGUAGE.has(v))
-    .map((v) => LANGUAGE_CODES[v] || titleCase(v));
+    .map((v) => LANGUAGE_CODES[v] || languageFromCode(v) || titleCase(v)); // codes: "bg" -> Bulgarian
   return [...new Set(names)];
 }
 
@@ -176,15 +177,6 @@ async function readJson(response, nameInSentence) {
     console.error(`${capitalize(nameInSentence)} sent something that isn't JSON (type: ${response.headers.get("content-type")})`);
     throw couldNotComplete(nameInSentence);
   }
-}
-
-// "prints and photographs division" -> "Prints and Photographs Division"
-function titleCase(text) {
-  const small = ["and", "of", "the", "for", "in", "on"];
-  return text
-    .split(" ")
-    .map((word, i) => (i > 0 && small.includes(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
-    .join(" ");
 }
 
 // ---------- Type of material ----------
@@ -369,17 +361,30 @@ function warnIfDataLooksOdd(source, results) {
 
 // ---------- DPLA ----------
 
+// DPLA's type, with two corrections: posters and broadsides are labeled
+// "Poster" (DPLA calls them "text" or "image"), and records with no type at
+// all get one from their format field when it says clearly what they are.
+function dplaType(src) {
+  const type = typeLabel(src.type, DPLA_TYPES);
+  const poster = posterType(type, [...textList(src.subject), ...textList(src.format)]);
+  if (poster) return poster;
+  return type || typeFromFormats(textList(src.format));
+}
+
 function cleanDplaItem(doc) {
   const src = doc.sourceResource || {};
   const date = first(src.date);
   const rights = first(doc.rights) || first(src.rights) || null;
 
   return {
-    title: first(src.title) || "Untitled",
-    date: date ? date.displayDate || date.begin || null : null,
-    type: typeLabel(src.type, DPLA_TYPES),
+    title: tidyTitle(first(src.title)) || "Untitled",
+    date: tidyDate(date ? date.displayDate || date.begin || null : null),
+    type: dplaType(src),
     institution: nameOf(doc.dataProvider) || nameOf(doc.provider),
-    thumbnail: safeLink(doc.object),
+    // Calisphere thumbnails need DPLA's original record to be rewritten. If it
+    // wasn't downloaded (date searches), the old address stays until
+    // fixCalisphereThumbnails has looked those items up.
+    thumbnail: safeLink(doc.originalRecord ? calisphereThumbnail(first(doc.object), doc.originalRecord) : first(doc.object)),
     rights: rights,
     rightsIsLink: Boolean(safeLink(rights)),
     link: safeLink(doc.isShownAt),
@@ -436,8 +441,9 @@ function mixTypes(lists) {
 }
 
 // One request to DPLA. "params" are the search settings; empty ones are skipped.
-async function dplaRequest(params) {
-  const url = new URL("https://api.dp.la/v2/items");
+async function dplaRequest(params, ids = null) {
+  // With `ids` ("a,b,c"), DPLA gives just those items.
+  const url = new URL("https://api.dp.la/v2/items" + (ids ? "/" + ids : ""));
   for (const [name, value] of Object.entries(params)) {
     if (value != null) url.searchParams.set(name, value);
   }
@@ -463,6 +469,28 @@ async function searchDplaOnce(query, type, count) {
     total: data.count || 0,
     results: (data.docs || []).map(cleanDplaItem),
   };
+}
+
+// Calisphere's old thumbnail addresses (thumbnails.calisphere.org) no longer
+// work, and the new ones need a number found only in DPLA's original record,
+// which is too big to download for 2,000 date-search items. So once the
+// results to show are chosen, ONE extra request asks DPLA for just those
+// items' original records. If that fails, the thumbnails are dropped (a
+// missing picture looks better than a broken one) and the search carries on.
+async function fixCalisphereThumbnails(items, idByThumbnail) {
+  const old = items.filter((item) => item.thumbnail && /^https?:\/\/thumbnails\.calisphere\.org\//i.test(item.thumbnail));
+  if (old.length === 0) return;
+  const ids = [...new Set(old.map((item) => idByThumbnail.get(item.thumbnail)).filter(Boolean))];
+  const records = new Map(); // old thumbnail address -> original record
+  if (ids.length > 0) {
+    try {
+      const data = await dplaRequest({}, ids.join(",")) // (asked for by id, DPLA accepts no "fields");
+      for (const doc of data.docs || []) records.set(first(doc.object), doc.originalRecord);
+    } catch (err) {
+      console.error("DPLA's Calisphere thumbnail lookup failed:", err.message);
+    }
+  }
+  for (const item of old) item.thumbnail = safeLink(calisphereThumbnail(item.thumbnail, records.get(item.thumbnail)));
 }
 
 // ---------- DPLA with a date range ----------
@@ -539,6 +567,9 @@ async function searchDplaByDate(query, range) {
     else if (verdict) inRange.push(item);
   }
 
+  // (The thumbnail addresses here still need the Calisphere fix, below.)
+  const idByThumbnail = new Map([...downloaded, ...fromDplaFilter].map((raw) => [raw["object"], raw.id]));
+
   // Same mix of material as an ordinary search, picked from the in-range items.
   const ofType = (label, count) => inRange.filter((item) => item.type === label).slice(0, count);
   const results = mixTypes([
@@ -548,11 +579,14 @@ async function searchDplaByDate(query, range) {
     ofType("Film/Video", 5),
   ]);
 
+  const undatedResults = keepUndated(undatedItems);
+  await fixCalisphereThumbnails([...results, ...undatedResults], idByThumbnail);
+
   return {
     total: inRange.length,
     results,
     undated: undatedItems.length,
-    undatedResults: keepUndated(undatedItems),
+    undatedResults,
     notes,
     incomplete: failedRequests > 0, // not saved in the cache, so the next search tries again
   };
@@ -667,6 +701,18 @@ function cleanLocDate(text) {
   return text.replace(/[\[\]]/g, "").replace(" TO ", "–").trim() || null;
 }
 
+// The Library lists every format an item has, in no useful order: a digitized
+// book with photographs in it says ["photo, print, drawing", "book"]. So a
+// book counts as a book. Its catalog cards for sound recordings and the like
+// are pictures of cards (format "photo, print, drawing"), so they get their
+// own label rather than "Image".
+function locType(r) {
+  const formats = textList(r.original_format).map((f) => f.toLowerCase());
+  if ((r.partof || []).some((p) => typeof p === "string" && /card catalog/i.test(p))) return "Catalog card";
+  if (formats.includes("book")) return "Book";
+  return typeLabel(r.original_format, LOC_TYPES);
+}
+
 function cleanLocItem(r) {
   const item = r.item || {};
   const division = (r.partof || []).find((p) => typeof p === "string" && p.includes("division"));
@@ -674,9 +720,9 @@ function cleanLocItem(r) {
   const thumb = safeLink(r.image_url);
 
   return {
-    title: first(r.title) || "Untitled",
-    date: cleanLocDate(first(r.dates)) || r.date || null,
-    type: typeLabel(r.original_format, LOC_TYPES),
+    title: tidyTitle(first(r.title)) || "Untitled",
+    date: tidyDate(cleanLocDate(first(r.dates)) || r.date || null),
+    type: locType(r),
     institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
     thumbnail: thumb ? thumb.split("#")[0] : null, // drop the "#h=..&w=.." size note
     rights: rights,
@@ -862,9 +908,9 @@ function europeanaSubjects(item) {
 function cleanEuropeanaItem(item) {
   const rights = first(item.rights) || null;
   return {
-    title: first(item.title) || "Untitled",
-    date: europeanaDate(item),
-    type: EUROPEANA_TYPES[item.type] || null,
+    title: tidyTitle(first(item.title)) || "Untitled",
+    date: tidyDate(europeanaDate(item)),
+    type: looksLikePoster(europeanaSubjects(item)) && /^(TEXT|IMAGE)$/.test(item.type) ? "Poster" : EUROPEANA_TYPES[item.type] || null,
     institution: first(item.dataProvider) || first(item.provider) || null,
     thumbnail: safeLink(item.edmPreview),
     rights: rights,
@@ -1063,7 +1109,7 @@ function cleanNaraItem(r) {
   const naId = Number(r.naId);
   return {
     title: (typeof r.title === "string" && r.title.trim()) || "Untitled",
-    date,
+    date: tidyDate(date),
     dateNote: dateNote || null,
     type: typeLabel(r.generalRecordsTypes, NARA_TYPES),
     institution: naraInstitution(r),
@@ -1266,7 +1312,7 @@ function groupingTitle(title) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ") // punctuation and brackets -> one space
     .replace(MONTHS, " ")
-    .replace(/\p{N}+/gu, " ") // numbers (dates, issue and frame numbers)
+    .replace(/(^| )\p{N}+(?= |$)/gu, " ") // standalone numbers (dates, issue and frame numbers); "13th" stays
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1470,7 +1516,9 @@ async function searchAll(query, range, includeUndated) {
       const archive = SOURCES.find((s) => s.name === SOURCES[i].partOf) || SOURCES[i];
       // Not the part's count: every newspaper page with the words counts
       // there (often hundreds of thousands), which would swamp the number.
+      // Only the number of results it returned is added to its archive's count.
       if (!SOURCES[i].partOf) counts[archive.name] = answer.value.total;
+      else if (counts[archive.name] !== undefined) counts[archive.name] += answer.value.results.length;
       undated += answer.value.undated || 0;
       notes.push(...(answer.value.notes || []));
       let results = answer.value.results;

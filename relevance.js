@@ -115,7 +115,7 @@ const GENRE_WORDS = new Set(GENRES.flatMap((g) => g.words));
 // Types that are usually primary sources, and subject words that signal one.
 // "Document" and "Drawing": the National Archives' unpublished government records
 // (letters, reports, petitions, case files) and architectural drawings.
-const PRIMARY_TYPES = new Set(["Manuscript", "Document", "Newspaper", "Periodical", "Image", "Audio", "Film/Video", "Map", "Sheet music", "Drawing"]);
+const PRIMARY_TYPES = new Set(["Manuscript", "Document", "Newspaper", "Periodical", "Image", "Audio", "Film/Video", "Map", "Sheet music", "Drawing", "Poster"]);
 const PRIMARY_CUES = new Set([
   "correspondence", "letter", "diary", "manuscript", "source", "pamphlet", "broadside", "poster",
   "flyer", "leaflet", "speech", "interview", "photograph", "negative", "scrapbook", "ephemera",
