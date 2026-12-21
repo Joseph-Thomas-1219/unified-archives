@@ -11,7 +11,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { yearRange, fitsRange } = require("./dates"); // reading years from messy dates
+const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
 
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
@@ -823,19 +823,6 @@ const EUROPEANA_TYPES = {
   "3D": "Object",
 };
 
-// Europeana's "year" is missing on many records, but they often carry a
-// date span instead, like "1913-02-09/1913-02-19". Use whichever has a year.
-function europeanaDate(item) {
-  const year = first(item.year);
-  // Some records carry a placeholder like "0" here; only trust a real year.
-  if (year && yearRange(String(year))) return String(year);
-  const labels = (item.edmTimespanLabel || []).map((l) => (typeof l === "string" ? l : l && l.def));
-  const label = labels.find((l) => typeof l === "string" && yearRange(l));
-  if (!label) return null;
-  const [start, end] = label.split("/");
-  return end && end !== start ? `${start}–${end}` : start; // "1911-08-06/1911-08-06" -> "1911-08-06"
-}
-
 // Europeana's own page for an item. Its links come with tracking codes that
 // include our key, so we keep only the plain address.
 function europeanaPage(guid) {
@@ -1006,6 +993,7 @@ const NARA_FIELDS = [
   "coverageStartDate", "coverageEndDate", "inclusiveStartDate", "inclusiveEndDate",
   "ancestors", "digitalObjects.objectUrl", "digitalObjects.objectType",
   "scopeAndContentNote", "useRestriction", "subjects", "dataControlGroup",
+  "microformPublications.title",
 ].join(",");
 
 // The Archives' "type of materials" names -> our type labels. Its textual
@@ -1021,49 +1009,6 @@ const NARA_TYPES = {
   "data files": "Data",
   "artifacts": "Object",
 };
-
-// One NARA date ({ year, month, day }, any part may be missing) as text:
-// "1914-05-06", "1914-05" or "1914".
-function naraDatePart(d) {
-  if (!d || !d.year) return null;
-  const two = (n) => String(n).padStart(2, "0");
-  if (!d.month) return String(d.year);
-  return d.day ? `${d.year}-${two(d.month)}-${two(d.day)}` : `${d.year}-${two(d.month)}`;
-}
-
-function naraSpan(start, end) {
-  const a = naraDatePart(start);
-  const b = naraDatePart(end);
-  if (!a || !b || a === b) return a || b;
-  return `${a}–${b}`;
-}
-
-// How many years a series may span for its dates to stand in for a record's
-// own date. A file from a 1957-1978 series is probably from those years; a
-// record group spanning 1789-2023 says nothing useful, so it counts as undated.
-const NARA_SERIES_MAX_YEARS = 30;
-
-// The record's date: when it was made, or the dates it covers. Many folders
-// ("file units") have no date of their own, only the dates of the series
-// they belong to; those are used when the series is short enough, and the
-// details panel says so (dateNote).
-function naraDate(r) {
-  const made = (r.productionDates || []).filter((d) => d && d.year)
-    .sort((x, y) => String(x.logicalDate).localeCompare(String(y.logicalDate)));
-  if (made.length) return { date: naraSpan(made[0], made[made.length - 1]) };
-  const covers = naraSpan(r.coverageStartDate, r.coverageEndDate) || naraSpan(r.inclusiveStartDate, r.inclusiveEndDate);
-  if (covers) return { date: covers };
-  const nearestFirst = [...(r.ancestors || [])].sort((x, y) => (x.distance || 0) - (y.distance || 0));
-  const dated = nearestFirst.find((a) => a.inclusiveStartDate && a.inclusiveStartDate.year);
-  if (!dated) return { date: null };
-  const start = dated.inclusiveStartDate.year;
-  const end = (dated.inclusiveEndDate && dated.inclusiveEndDate.year) || start;
-  if (end - start > NARA_SERIES_MAX_YEARS) return { date: null };
-  return {
-    date: start === end ? String(start) : `${start}–${end}`,
-    dateNote: `The record has no date of its own; this is the date of the ${dated.levelOfDescription === "series" ? "series" : "group of records"} it belongs to ("${dated.title}").`,
-  };
-}
 
 // A small preview picture. The Archives' images are full scans (often several
 // megabytes), so we ask its IIIF picture service (the same standard the
@@ -1551,16 +1496,16 @@ async function searchAll(query, range, includeUndated) {
 
   if (includeUndated && undatedShown > 0) {
     const some = undatedShown < undated ? `${undatedShown.toLocaleString()} of the ${undated.toLocaleString()}` : undatedShown.toLocaleString();
-    notes.push(`${some} result${undated === 1 ? "" : "s"} without a readable date ${undatedShown === 1 ? "is" : "are"} included.`);
+    notes.push(`${some} result${undated === 1 ? "" : "s"} without a readable or precise date ${undatedShown === 1 ? "is" : "are"} included.`);
   } else if (undated > 0) {
-    notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable date ${undated === 1 ? "was" : "were"} left out.`);
+    notes.push(`${undated.toLocaleString()} result${undated === 1 ? "" : "s"} without a readable or precise date ${undated === 1 ? "was" : "were"} left out.`);
   }
 
   removeNaraCopies(scoredLists);
 
   // Lower results dated far from the topic's core period (worked out across
   // all archives together), then sort each archive's list by score.
-  const period = relevance.applyPeriod(scoredLists.flatMap((list) => list.items), range);
+  const period = relevance.applyPeriod(scoredLists.flatMap((list) => list.items), range, search.years);
   // Group near-duplicates AFTER sorting, so each group is led by its best card.
   const lists = scoredLists.map((list) =>
     groupSimilar(relevance.sortByScore(list.items), list.source, query)

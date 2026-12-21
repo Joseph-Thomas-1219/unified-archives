@@ -323,5 +323,36 @@ const sufragioScore = relevance.scoreResult({ title: "Kvindetog", subjects: ["Su
 check("English–Spanish words: 'Sufragio femenino' has one of the words of 'suffrage parade'",
   sufragioScore.someWordInTitleOrSubjects && !sufragioScore.allWordsInTitleOrSubjects);
 
+// ---------- Years typed in the search ----------
+// "1918 flu": 1918 is the period to lean toward, not a word a record must match.
+const fluSearch = relevance.readSearch("1918 flu");
+check("typed year: '1918 flu' has topic [flu] and year 1918", fluSearch.topic.join() === "flu" && fluSearch.years.join() === "1918");
+check("typed year: a search with no year has no years", relevance.readSearch("gold rush").years.length === 0);
+check("typed year: only a year ('1918') still has a topic word", relevance.readSearch("1918").topic.join() === "1918");
+check("typed year: 999 and 2101 are not years", relevance.readSearch("route 999 2101").years.length === 0);
+const posterSearch = relevance.readSearch("recruitment poster 1915");
+const spanItem = { title: "Blackwell family papers", subjects: [], type: "Manuscript", date: "1915-1967" };
+check("typed year: '1915' inside a span 1915-1967 no longer counts as a match",
+  relevance.scoreResult(spanItem, posterSearch, 0, 1).tier === "weak");
+const typedItems = [
+  { id: "p1915", date: "1915", tier: "strong", type: "Image", score: 8 },
+  { id: "p1965", date: "1965", tier: "strong", type: "Image", score: 8 },
+  { id: "p2015", date: "2015", tier: "strong", type: "Image", score: 8 },
+  { id: "undated", date: null, tier: "strong", type: "Image", score: 8 },
+];
+const typedCore = relevance.applyPeriod(typedItems, {}, posterSearch.years);
+const byId = (id) => typedItems.find((item) => item.id === id);
+check("typed year: the period is the typed year, even with too few results to guess one", typedCore && typedCore.start === 1915 && typedCore.end === 1915 && typedCore.typed === true);
+check("typed year: 1915 keeps its score; 1965 and 2015 lose points and are very far outside",
+  byId("p1915").score === 8 && byId("p1965").score === 5 && byId("p1965").farOutsidePeriod && byId("p2015").farOutsidePeriod && !byId("p1915").outsidePeriod);
+check("typed year: an undated result isn't penalised", byId("undated").score === 8);
+check("typed year overrides the guess (6 results from 1913-1915, typed 1960)",
+  (() => {
+    const items = [1913, 1913, 1914, 1914, 1915, 1915].map((y) => ({ date: String(y), tier: "strong", type: "Image", score: 8 }));
+    const c = relevance.applyPeriod(items, {}, [1960]);
+    return c.start === 1960 && items.every((item) => item.outsidePeriod);
+  })());
+check("typed year: the visitor's From-To wins over a typed year", relevance.applyPeriod(typedItems, { from: 1900, to: null }, [1915]) === null);
+
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);

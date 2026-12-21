@@ -184,7 +184,16 @@ function containsPhrase(list, phrase) {
 // Splits a search into its topic words and any kinds of material it asks for.
 //   "gold rush letters" -> topic ["gold", "rush"], genres [letters]
 function readSearch(query) {
-  const raw = words(query);
+  const allWords = words(query);
+  // Years typed in the search ("1918 flu") say WHEN the visitor wants the
+  // topic from. They are kept apart from the topic words, so a record doesn't
+  // count as a match just because "1915" sits inside a span like "1915-1967"
+  // (applyPeriod uses them to lean the ranking toward that period instead).
+  // A search that is only a year ("1918") keeps it as a word, so there is
+  // still something to match.
+  const isYear = (w) => /^\d{4}$/.test(w) && Number(w) >= 1000 && Number(w) <= 2100;
+  const years = allWords.filter(isYear).map(Number);
+  const raw = allWords.some((w) => !isYear(w)) ? allWords.filter((w) => !isYear(w)) : allWords;
   // A search made only of common words ("the", "de la") keeps them, so
   // there is still something to match.
   const kept = raw.filter((w) => !SKIP_WORDS.has(w));
@@ -194,7 +203,7 @@ function readSearch(query) {
   // A search that is ONLY a kind of material ("letters") is its own topic.
   // A search with no words at all ("!!!") has an empty topic; scoreResult
   // handles that.
-  return { topic: topic.length ? topic : all, genres };
+  return { topic: topic.length ? topic : all, genres, years };
 }
 
 // ---------- Scoring one result ----------
@@ -263,9 +272,13 @@ function scoreResult(item, search, position, listLength) {
 // Works out the core period of the topic from the strong matches, then
 // lowers results dated far outside it. Uses the middle half of their years,
 // so one wrongly dated record can't move it. Skipped when the searcher has
-// set their own dates (they've already chosen the period).
-function applyPeriod(items, range) {
+// set their own dates (they've already chosen the period). A year typed in
+// the search ("1918 flu") is used as the period instead of the guess.
+function applyPeriod(items, range, typedYears) {
   if (range.from || range.to) return null;
+  const typed = typedYears && typedYears.length
+    ? { start: Math.min(...typedYears), end: Math.max(...typedYears), typed: true }
+    : null;
 
   const middleYear = (item) => {
     const years = yearRange(item.date);
@@ -276,9 +289,9 @@ function applyPeriod(items, range) {
   const strong = items.filter((item) => item.tier === "strong");
   let years = yearsOf(strong.filter((item) => PERIOD_TYPES.has(item.type)));
   if (years.length < 4) years = yearsOf(strong); // not enough photos/manuscripts: use all strong matches
-  if (years.length < 4) return null; // too little to go on
+  if (!typed && years.length < 4) return null; // too little to go on
 
-  const core = {
+  const core = typed || {
     start: Math.round(years[Math.floor(years.length * 0.25)]),
     end: Math.round(years[Math.floor(years.length * 0.75)]),
   };

@@ -762,8 +762,9 @@
       // Only when the site chose the period itself (no From/To typed).
       if (period && !hasDates) {
         const years = period.start === period.end ? `${period.start}` : `${period.start}–${period.end}`;
-        addNote().textContent =
-          `Ranked with emphasis on ${years}, where most close matches are dated. Set From/To to choose your own period.`;
+        addNote().textContent = period.typed
+          ? `Ranked with emphasis on ${years}, the year in your search. Set From/To to filter by date.`
+          : `Ranked with emphasis on ${years}, where most close matches are dated. Set From/To to choose your own period.`;
       }
     }
 
