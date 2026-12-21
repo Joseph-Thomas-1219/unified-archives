@@ -337,7 +337,7 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
 // Is a second try worth it? Only for archives that ask for it (loc.gov), only
 // for failures that are often temporary there (marked by politeLocRequest:
 // 503 and other server errors, time limits, answers that aren't JSON), and
-// not when loc.gov has asked us to slow down or its waiting line is full.
+// not when loc.gov has asked us to slow down or the per-minute limit is near.
 function worthTryingAgain(source, err) {
   return Boolean(source.retryOnce && err && err.worthRetrying && !locIsBusy());
 }
@@ -576,26 +576,33 @@ function unflatten(flat) {
 
 // ---------- Library of Congress ----------
 
-// Ask the Library at most once per second, one request at a time.
-// loc.gov blocks heavy traffic, so we also:
-//   - pause all requests to it for a few minutes after it says "too many requests" (429),
-//   - keep the waiting line short, and say "busy" right away when it's full.
+// The Library's rules allow 20 requests a minute, and going over blocks the
+// site for an hour (loc.gov/apis/json-and-yaml/working-within-limits/). So:
+//   - the whole site makes at most LOC_PER_MINUTE requests in any minute,
+//     and says "busy" right away instead of going over,
+//   - requests start at least a second apart (they may overlap: a slow one
+//     doesn't hold up the next),
+//   - after a "too many requests" answer (429), we leave loc.gov alone for a while.
+const LOC_PER_MINUTE = 15; // below the Library's 20, to leave some room
 const LOC_GAP_MS = 1000;
-// A slow search may keep running this long in the background. loc.gov itself
-// usually gives up (503) at about 45 seconds, so waiting much longer rarely
-// helps, and a stuck request holds up everyone behind it in the line.
-const LOC_HARD_LIMIT_MS = 60000;
-const LOC_MAX_WAITING = 5; // searches waiting in line (not counting the one running)
-const LOC_PAUSE_MS = 3 * 60 * 1000; // how long to leave loc.gov alone after a 429
+// How long one request may run. The per-format searches we use (photos,
+// manuscripts, maps) usually answer within 20 seconds.
+const LOC_HARD_LIMIT_MS = 30000;
+const LOC_PAUSE_MS = 10 * 60 * 1000; // how long to leave loc.gov alone after a 429
 const LOC_BUSY = "The Library of Congress is busy right now. Try again in a few minutes to include its results.";
-let locLine = Promise.resolve(); // requests wait their turn in this line
+let locLine = Promise.resolve(); // requests wait here for their start time
 let lastLocRequest = 0;
 let locWaiting = 0; // requests in line that haven't started yet
+let locStarts = []; // when each request of the last minute started (ms)
 let locPausedUntil = 0; // time (ms) before which we don't ask loc.gov anything
 
-// True while loc.gov has asked us to slow down, or the waiting line is full.
-function locIsBusy() {
-  return Date.now() < locPausedUntil || locWaiting >= LOC_MAX_WAITING;
+// True while loc.gov has asked us to slow down, or when `needed` more
+// requests would go over the per-minute limit. Requests already waiting
+// in line count too, since they will start within the minute.
+function locIsBusy(needed = LOC_FORMATS.length) {
+  const minuteAgo = Date.now() - 60000;
+  locStarts = locStarts.filter((time) => time > minuteAgo);
+  return Date.now() < locPausedUntil || locStarts.length + locWaiting + needed > LOC_PER_MINUTE;
 }
 
 // Marks an error as one that is often temporary at loc.gov, so the search
@@ -605,29 +612,35 @@ function temporary(err) {
   return err;
 }
 
-// Waits its turn, then asks the Library and returns its answer (the JSON).
-// The time limit starts when our turn comes, and covers reading the answer too.
+// Waits for its start time, then asks the Library and returns its answer (the JSON).
+// The time limit starts when the request starts, and covers reading the answer too.
 function politeLocRequest(url) {
-  if (locIsBusy()) {
+  if (locIsBusy(1)) {
     return Promise.reject(friendlyError(LOC_BUSY));
   }
   locWaiting += 1;
-  const myTurn = locLine.then(async () => {
-    locWaiting -= 1;
-    // loc.gov may have asked us to slow down while this request waited in line.
-    if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
+  // The line only spaces out the start times; it doesn't wait for answers.
+  const myStart = locLine.then(async () => {
     const wait = lastLocRequest + LOC_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     lastLocRequest = Date.now();
+    locWaiting -= 1;
+    locStarts.push(lastLocRequest);
+  });
+  locLine = myStart;
+  return myStart.then(() => {
+    // loc.gov may have asked us to slow down while this request waited in line.
+    if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
+    const startedAt = Date.now();
     return withTimeLimit(LOC_HARD_LIMIT_MS, async (signal) => {
       const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       if (response.status === 429) {
         locPausedUntil = Date.now() + LOC_PAUSE_MS;
-        console.warn("The Library of Congress asked us to slow down (429). Pausing requests to it for 3 minutes.");
+        console.warn("The Library of Congress asked us to slow down (429). Pausing requests to it for 10 minutes.");
         throw friendlyError(LOC_BUSY);
       }
       if (!response.ok) {
-        const seconds = Math.round((Date.now() - lastLocRequest) / 1000);
+        const seconds = Math.round((Date.now() - startedAt) / 1000);
         console.error(`The Library of Congress answered with status ${response.status} after ${seconds} seconds`);
         const err = couldNotComplete("the Library of Congress");
         throw response.status >= 500 ? temporary(err) : err; // 503 and the like often pass
@@ -638,8 +651,6 @@ function politeLocRequest(url) {
       throw err.name === "TimeoutError" ? temporary(err) : err;
     });
   });
-  locLine = myTurn.catch(() => {}); // one failed request shouldn't block the line
-  return myTurn;
 }
 
 // The Library's "dates" field is the most consistent one: "1908",
@@ -690,25 +701,63 @@ function locCollection(r) {
   return name ? titleCase(name) : null;
 }
 
-async function searchLoc(query, range) {
-  const url = new URL("https://www.loc.gov/search/");
+// The Library's all-in-one search (loc.gov/search/) also searches millions of
+// newspaper pages word by word, so it often takes 30-45 seconds and then
+// fails (503). Its searches for one kind of material are much faster
+// (usually 0.3-6 seconds), so we ask these three separately and mix them.
+// Books and newspapers are left out for now: they are slow too.
+const LOC_FORMATS = ["photos", "manuscripts", "maps"];
+
+function locFormatUrl(format, query, range) {
+  const url = new URL(`https://www.loc.gov/${format}/`);
   url.searchParams.set("q", query);
   url.searchParams.set("fo", "json");
   url.searchParams.set("c", RESULTS_PER_SOURCE);
   url.searchParams.set("at", "results,pagination"); // only the parts we use
   // Only items you can actually look at online (skips catalog-only entries).
-  // Note: in this filter "|" means AND, not OR. Every digitized document we've
-  // seen (scans, PDFs, newspapers) has an image, so "image" alone covers them.
-  // Audio and video recordings are left out for now.
   url.searchParams.set("fa", "online-format:image");
   // The Library's own date filter works well, since its dates are tidy.
   // It needs both ends, so a blank one becomes year 1000 or 2100.
   if (range.from || range.to) {
     url.searchParams.set("dates", `${range.from || 1000}/${range.to || 2100}`);
   }
+  return url;
+}
 
-  const data = await politeLocRequest(url);
-  let results = (data.results || []).map(cleanLocItem);
+// Takes the first of each list, then the second of each, and so on, so every
+// kind of material gets a fair share before the ranking sorts them.
+function takeTurns(lists) {
+  const mixed = [];
+  const longest = Math.max(0, ...lists.map((list) => list.length));
+  for (let i = 0; i < longest; i++) {
+    for (const list of lists) if (i < list.length) mixed.push(list[i]);
+  }
+  return mixed;
+}
+
+async function searchLoc(query, range) {
+  // Check for room for all three at once, so a search isn't left half done.
+  if (locIsBusy(LOC_FORMATS.length)) throw friendlyError(LOC_BUSY);
+  const answers = await Promise.allSettled(
+    LOC_FORMATS.map((format) => politeLocRequest(locFormatUrl(format, query, range)))
+  );
+  const worked = answers.filter((a) => a.status === "fulfilled").map((a) => a.value);
+  const failed = answers.filter((a) => a.status === "rejected");
+  // Only when every part failed is it a failure; otherwise show what came back.
+  if (worked.length === 0) throw failed[0].reason;
+  failed.forEach((a) => console.warn(`Library of Congress: one of its searches failed (${a.reason.message})`));
+
+  // The same item can turn up in two lists (a map in a manuscript collection).
+  const seen = new Set();
+  let results = takeTurns(worked.map((data) => (data.results || []).map(cleanLocItem)))
+    .filter((item) => {
+      const key = item.link || item.title;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, RESULTS_PER_SOURCE);
+  const total = worked.reduce((sum, data) => sum + ((data.pagination && data.pagination.of) || 0), 0);
 
   // Double-check with the same year reader DPLA uses, so both archives
   // follow one rule. Items without a readable date are kept aside.
@@ -722,10 +771,11 @@ async function searchLoc(query, range) {
   }
 
   return {
-    total: (data.pagination && data.pagination.of) || 0,
+    total,
     results,
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
+    incomplete: failed.length > 0, // not saved in the cache, so the next search tries again
   };
 }
 
