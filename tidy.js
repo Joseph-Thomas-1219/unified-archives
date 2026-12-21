@@ -69,6 +69,13 @@ function looksLikePoster(words) {
   return (words || []).some((w) => typeof w === "string" && /\b(posters?|broadsides?)\b/i.test(w));
 }
 
+// "Poster" when the words say poster or broadside AND the type is text, image
+// or missing; otherwise null. (A film or recording about posters stays as it is.)
+function posterType(type, words) {
+  const canBePoster = !type || type === "Text" || type === "Image";
+  return canBePoster && looksLikePoster(words) ? "Poster" : null;
+}
+
 // For records with no type at all: a type from the format field, when it's clear.
 const FORMAT_TYPES = [
   [/\b(posters?|broadsides?)\b/i, "Poster"],
@@ -104,4 +111,4 @@ function calisphereThumbnail(url, originalRecord) {
   return collection ? `https://calisphere.org/crop/150x150/${collection[1]}/${old[1]}` : null;
 }
 
-module.exports = { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, typeFromFormats, calisphereThumbnail };
+module.exports = { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail };

@@ -13,7 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { yearRange, fitsRange } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
-const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
+const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
 
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
@@ -365,8 +365,10 @@ function warnIfDataLooksOdd(source, results) {
 // "Poster" (DPLA calls them "text" or "image"), and records with no type at
 // all get one from their format field when it says clearly what they are.
 function dplaType(src) {
-  if (looksLikePoster([...textList(src.subject), ...textList(src.format)])) return "Poster";
-  return typeLabel(src.type, DPLA_TYPES) || typeFromFormats(textList(src.format));
+  const type = typeLabel(src.type, DPLA_TYPES);
+  const poster = posterType(type, [...textList(src.subject), ...textList(src.format)]);
+  if (poster) return poster;
+  return type || typeFromFormats(textList(src.format));
 }
 
 function cleanDplaItem(doc) {
@@ -379,7 +381,10 @@ function cleanDplaItem(doc) {
     date: tidyDate(date ? date.displayDate || date.begin || null : null),
     type: dplaType(src),
     institution: nameOf(doc.dataProvider) || nameOf(doc.provider),
-    thumbnail: safeLink(calisphereThumbnail(first(doc.object), doc.originalRecord)),
+    // Calisphere thumbnails need DPLA's original record to be rewritten. If it
+    // wasn't downloaded (date searches), the old address stays until
+    // fixCalisphereThumbnails has looked those items up.
+    thumbnail: safeLink(doc.originalRecord ? calisphereThumbnail(first(doc.object), doc.originalRecord) : first(doc.object)),
     rights: rights,
     rightsIsLink: Boolean(safeLink(rights)),
     link: safeLink(doc.isShownAt),
@@ -436,8 +441,9 @@ function mixTypes(lists) {
 }
 
 // One request to DPLA. "params" are the search settings; empty ones are skipped.
-async function dplaRequest(params) {
-  const url = new URL("https://api.dp.la/v2/items");
+async function dplaRequest(params, ids = null) {
+  // With `ids` ("a,b,c"), DPLA gives just those items.
+  const url = new URL("https://api.dp.la/v2/items" + (ids ? "/" + ids : ""));
   for (const [name, value] of Object.entries(params)) {
     if (value != null) url.searchParams.set(name, value);
   }
@@ -465,6 +471,28 @@ async function searchDplaOnce(query, type, count) {
   };
 }
 
+// Calisphere's old thumbnail addresses (thumbnails.calisphere.org) no longer
+// work, and the new ones need a number found only in DPLA's original record,
+// which is too big to download for 2,000 date-search items. So once the
+// results to show are chosen, ONE extra request asks DPLA for just those
+// items' original records. If that fails, the thumbnails are dropped (a
+// missing picture looks better than a broken one) and the search carries on.
+async function fixCalisphereThumbnails(items, idByThumbnail) {
+  const old = items.filter((item) => item.thumbnail && /^https?:\/\/thumbnails\.calisphere\.org\//i.test(item.thumbnail));
+  if (old.length === 0) return;
+  const ids = [...new Set(old.map((item) => idByThumbnail.get(item.thumbnail)).filter(Boolean))];
+  const records = new Map(); // old thumbnail address -> original record
+  if (ids.length > 0) {
+    try {
+      const data = await dplaRequest({}, ids.join(",")) // (asked for by id, DPLA accepts no "fields");
+      for (const doc of data.docs || []) records.set(first(doc.object), doc.originalRecord);
+    } catch (err) {
+      console.error("DPLA's Calisphere thumbnail lookup failed:", err.message);
+    }
+  }
+  for (const item of old) item.thumbnail = safeLink(calisphereThumbnail(item.thumbnail, records.get(item.thumbnail)));
+}
+
 // ---------- DPLA with a date range ----------
 // DPLA's own date filter only sees standardized dates, which most records
 // lack (e.g. the Sacramento photos only say "1969/06/16"). For "black panthers"
@@ -475,7 +503,7 @@ async function searchDplaOnce(query, type, count) {
 const DPLA_PAGE_SIZE = 500; // the most DPLA allows per request
 const DPLA_DOWNLOAD_PAGES = 4; // 4 x 500 = up to 2,000 matches checked
 const DPLA_FIELDS = [
-  "id", "isShownAt", "object", "originalRecord", "rights", "dataProvider", "provider",
+  "id", "isShownAt", "object", "rights", "dataProvider", "provider",
   "sourceResource.title", "sourceResource.date", "sourceResource.type", "sourceResource.rights",
   // for ranking:
   // (DPLA only accepts subject headings as "sourceResource.subject.name")
@@ -539,6 +567,9 @@ async function searchDplaByDate(query, range) {
     else if (verdict) inRange.push(item);
   }
 
+  // (The thumbnail addresses here still need the Calisphere fix, below.)
+  const idByThumbnail = new Map([...downloaded, ...fromDplaFilter].map((raw) => [raw["object"], raw.id]));
+
   // Same mix of material as an ordinary search, picked from the in-range items.
   const ofType = (label, count) => inRange.filter((item) => item.type === label).slice(0, count);
   const results = mixTypes([
@@ -548,11 +579,14 @@ async function searchDplaByDate(query, range) {
     ofType("Film/Video", 5),
   ]);
 
+  const undatedResults = keepUndated(undatedItems);
+  await fixCalisphereThumbnails([...results, ...undatedResults], idByThumbnail);
+
   return {
     total: inRange.length,
     results,
     undated: undatedItems.length,
-    undatedResults: keepUndated(undatedItems),
+    undatedResults,
     notes,
     incomplete: failedRequests > 0, // not saved in the cache, so the next search tries again
   };

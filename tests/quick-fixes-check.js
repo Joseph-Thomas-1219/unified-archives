@@ -4,7 +4,7 @@
 // Needs no internet and no running site. Prints pass/fail for each check and
 // exits with an error code if any check fails.
 
-const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, typeFromFormats, calisphereThumbnail } = require("../tidy");
+const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("../tidy");
 const { yearRange } = require("../dates");
 
 let failures = 0;
@@ -51,6 +51,10 @@ same("not a code", languageFromCode("spanish"), null);
 check("poster in subjects", looksLikePoster(["War bonds", "Posters"]));
 check("broadside", looksLikePoster(["Broadsides"]));
 check("not a poster", !looksLikePoster(["Postage stamps", "Letters"]));
+same("poster: text becomes Poster", posterType("Text", ["Posters"]), "Poster");
+same("poster: no type becomes Poster", posterType(null, ["Broadsides"]), "Poster");
+same("poster: a film about posters stays", posterType("Film/Video", ["Posters"]), null);
+same("poster: a recording about posters stays", posterType("Audio", ["Posters"]), null);
 same("format: photograph", typeFromFormats(["Glass plate negative"]), "Image");
 same("format: map", typeFromFormats(["Map"]), "Map");
 same("format: nothing clear", typeFromFormats(["1 box"]), null);
