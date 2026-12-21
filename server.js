@@ -231,16 +231,21 @@ const CACHE_HOURS = 1;
 const CACHE_MAX_ENTRIES = 500;
 const cache = new Map();
 
+// An answer with missing parts (one of the Library's searches failed, say) is
+// kept only this long: long enough for the page's "add them" button, which
+// uses the saved copy, but short, so a new search soon tries again.
+const INCOMPLETE_KEEP_MS = 5 * 60 * 1000;
+
 function fromCache(key) {
   const saved = cache.get(key);
-  if (saved && Date.now() - saved.time < CACHE_HOURS * 60 * 60 * 1000) return saved.data;
+  if (saved && Date.now() - saved.time < saved.keepMs) return saved.data;
   cache.delete(key);
   return null;
 }
 
-function saveToCache(key, data) {
+function saveToCache(key, data, keepMs = CACHE_HOURS * 60 * 60 * 1000) {
   if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value); // drop the oldest
-  cache.set(key, { time: Date.now(), data });
+  cache.set(key, { time: Date.now(), data, keepMs });
 }
 
 // One name for "this archive, these words, these years". Used for the cache,
@@ -303,9 +308,10 @@ const RETRY_DELAY_MS = 30000;
 function trackSearch(source, key, query, range, attempt, isFirstTry) {
   const work = attempt
     .then((answer) => {
-      // Answers with missing parts aren't saved, so the next search tries again.
-      // Nor are answers from archives whose terms say not to (noCache).
-      if (!answer.incomplete && !source.noCache) saveToCache(key, answer);
+      // Answers with missing parts are kept only briefly, so a later search
+      // tries again. Answers from archives whose terms say not to (noCache)
+      // are never saved.
+      if (!source.noCache) saveToCache(key, answer, answer.incomplete ? INCOMPLETE_KEEP_MS : undefined);
       noteProgress(key, "ready");
       warnIfDataLooksOdd(source, answer.results);
       return answer;
@@ -614,7 +620,7 @@ function temporary(err) {
 
 // Waits for its start time, then asks the Library and returns its answer (the JSON).
 // The time limit starts when the request starts, and covers reading the answer too.
-function politeLocRequest(url) {
+function politeLocRequest(url, timeLimitMs = LOC_HARD_LIMIT_MS) {
   if (locIsBusy(1)) {
     return Promise.reject(friendlyError(LOC_BUSY));
   }
@@ -632,7 +638,7 @@ function politeLocRequest(url) {
     // loc.gov may have asked us to slow down while this request waited in line.
     if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
     const startedAt = Date.now();
-    return withTimeLimit(LOC_HARD_LIMIT_MS, async (signal) => {
+    return withTimeLimit(timeLimitMs, async (signal) => {
       const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       if (response.status === 429) {
         locPausedUntil = Date.now() + LOC_PAUSE_MS;
@@ -703,16 +709,26 @@ function locCollection(r) {
 
 // The Library's all-in-one search (loc.gov/search/) also searches millions of
 // newspaper pages word by word, so it often takes 30-45 seconds and then
-// fails (503). Its searches for one kind of material are much faster
-// (usually 0.3-6 seconds), so we ask these three separately and mix them.
-// Books and newspapers are left out for now: they are slow too.
+// fails (503). Its searches for one kind of material are faster (usually
+// 3-20 seconds for a new search), so we ask for these three separately, at
+// the same time, and mix them.
 const LOC_FORMATS = ["photos", "manuscripts", "maps"];
 
-function locFormatUrl(format, query, range) {
+// Books (10-20 seconds) and newspapers (about 35 seconds) are slower, so they
+// are a separate background search that nobody waits for: the page offers
+// them with its "add them" button when they arrive (see SOURCES below).
+// Fewer of each, so old newspaper pages don't crowd out everything else.
+const LOC_SLOW_FORMATS = ["books", "newspapers"];
+const LOC_SLOW_PER_FORMAT = 20;
+const LOC_SLOW_LIMIT_MS = 60000;
+const LOC_SLOW_SKIPPED =
+  "The Library of Congress's books and newspapers were left out of this search, to keep within the Library's limits while the site is busy. Searching again in a minute may include them.";
+
+function locFormatUrl(format, query, range, perFormat) {
   const url = new URL(`https://www.loc.gov/${format}/`);
   url.searchParams.set("q", query);
   url.searchParams.set("fo", "json");
-  url.searchParams.set("c", RESULTS_PER_SOURCE);
+  url.searchParams.set("c", perFormat);
   url.searchParams.set("at", "results,pagination"); // only the parts we use
   // Only items you can actually look at online (skips catalog-only entries).
   url.searchParams.set("fa", "online-format:image");
@@ -724,22 +740,30 @@ function locFormatUrl(format, query, range) {
   return url;
 }
 
-// Takes the first of each list, then the second of each, and so on, so every
-// kind of material gets a fair share before the ranking sorts them.
-function takeTurns(lists) {
-  const mixed = [];
-  const longest = Math.max(0, ...lists.map((list) => list.length));
-  for (let i = 0; i < longest; i++) {
-    for (const list of lists) if (i < list.length) mixed.push(list[i]);
-  }
-  return mixed;
+// The main Library search: photos, manuscripts and maps.
+function searchLoc(query, range) {
+  // Check for room for all three at once, so a search isn't left half done.
+  if (locIsBusy(LOC_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
+  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, LOC_HARD_LIMIT_MS, query, range);
 }
 
-async function searchLoc(query, range) {
-  // Check for room for all three at once, so a search isn't left half done.
-  if (locIsBusy(LOC_FORMATS.length)) throw friendlyError(LOC_BUSY);
+// The background search: books and newspapers. Only when the site is quiet:
+// it must leave room in this minute for another visitor's main search too.
+function searchLocSlow(query, range) {
+  if (locIsBusy(LOC_SLOW_FORMATS.length + LOC_FORMATS.length)) {
+    return Promise.reject(friendlyError(LOC_SLOW_SKIPPED));
+  }
+  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, LOC_SLOW_LIMIT_MS, query, range).then((answer) => {
+    // Marked, so the page can count them when it adds them to the list.
+    answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
+    (answer.undatedResults || []).forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
+    return answer;
+  });
+}
+
+async function searchLocFormats(formats, perFormat, timeLimitMs, query, range) {
   const answers = await Promise.allSettled(
-    LOC_FORMATS.map((format) => politeLocRequest(locFormatUrl(format, query, range)))
+    formats.map((format) => politeLocRequest(locFormatUrl(format, query, range, perFormat), timeLimitMs))
   );
   const worked = answers.filter((a) => a.status === "fulfilled").map((a) => a.value);
   const failed = answers.filter((a) => a.status === "rejected");
@@ -747,7 +771,9 @@ async function searchLoc(query, range) {
   if (worked.length === 0) throw failed[0].reason;
   failed.forEach((a) => console.warn(`Library of Congress: one of its searches failed (${a.reason.message})`));
 
-  // The same item can turn up in two lists (a map in a manuscript collection).
+  // Take turns between the kinds of material (see takeTurns, below), so each
+  // gets a fair share. The same item can turn up in two lists (a map in a
+  // manuscript collection), so keep only the first.
   const seen = new Set();
   let results = takeTurns(worked.map((data) => (data.results || []).map(cleanLocItem)))
     .filter((item) => {
@@ -1243,6 +1269,14 @@ const SOURCES = [
   // retryOnce: after a failure that is often temporary, try once more in the
   // background (see trackSearch). Only loc.gov needs this.
   { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=", retryOnce: true },
+  // partOf: not an archive of its own but a slower part of one. Nobody waits
+  // for it: its results join the Library's list if they arrive before the
+  // other archives have answered; otherwise the page offers them later.
+  {
+    name: "Library of Congress books and newspapers", inSentence: "the Library of Congress's books and newspapers",
+    search: searchLocSlow, siteSearch: "https://www.loc.gov/search/?q=", partOf: "Library of Congress",
+    lateMessage: "The Library of Congress's books and newspapers are still coming. A button will appear here when they arrive.",
+  },
   { name: "Europeana", inSentence: "Europeana", search: searchEuropeana, siteSearch: "https://www.europeana.eu/en/search?query=" },
   // noCache: its terms don't allow saving its answers, so it is asked fresh every time.
   { name: "National Archives", inSentence: "the National Archives", search: searchNara, siteSearch: "https://catalog.archives.gov/search?q=", noCache: true },
@@ -1388,18 +1422,29 @@ function groupSimilar(results, source, query) {
 // Ask one archive, using the cache when we can.
 // If the same search is already underway, wait for that one instead.
 // The visitor waits at most USER_WAIT_MS; the search itself may run longer.
-async function searchOneSource(source, query, range) {
+// With `stopWaiting`, the visitor waits only until that promise is done.
+async function searchOneSource(source, query, range, stopWaiting) {
   const key = searchKey(source, query, range);
   const saved = fromCache(key);
   if (saved) return saved;
   const work = inFlight.get(key) || startSearch(source, key, query, range);
-  return waitAtMost(USER_WAIT_MS, work);
+  if (!stopWaiting) return waitAtMost(USER_WAIT_MS, work);
+  const stop = stopWaiting.then(() => {
+    const err = new Error("stopped waiting; the search continues in the background");
+    err.stillComing = true;
+    throw err;
+  });
+  return Promise.race([work, stop]);
 }
 
 // The plain-English problem shown when an archive's results are missing.
 // It promises only what the site really does: the page keeps checking for a
 // late archive and shows a button if its results arrive (index.html).
 function problemMessage(source, reason) {
+  if (reason && reason.stillComing && source.lateMessage) return source.lateMessage;
+  if (source.partOf && !(reason && reason.friendly && reason.message === LOC_SLOW_SKIPPED)) {
+    return `${capitalize(source.inSentence)} didn't come through this time. Searching again later may include them.`;
+  }
   if (reason && reason.stillComing) {
     const trying = source.retryOnce ? "will keep trying" : "is still waiting for them";
     return `${capitalize(source.inSentence)} is taking longer than usual, so this list doesn't include its results yet. ` +
@@ -1452,7 +1497,16 @@ async function searchAll(query, range, includeUndated) {
   const search = relevance.readSearch(query);
 
   // Ask every archive at the same time; if one fails, keep the others.
-  const answers = await Promise.allSettled(SOURCES.map((s) => searchOneSource(s, query, range)));
+  // The slower parts (partOf) are waited for only until the archives are done.
+  // (The archives are asked first, so the Library's main search gets its
+  // place in the Library's per-minute limit before the slower part asks.)
+  const archives = SOURCES.filter((s) => !s.partOf);
+  const parts = SOURCES.filter((s) => s.partOf);
+  const archivesDone = Promise.allSettled(archives.map((s) => searchOneSource(s, query, range)));
+  const partsDone = Promise.allSettled(parts.map((s) => searchOneSource(s, query, range, archivesDone)));
+  const [archiveAnswers, partAnswers] = await Promise.all([archivesDone, partsDone]);
+  const answerOf = new Map([...archives, ...parts].map((s, i) => [s, [...archiveAnswers, ...partAnswers][i]]));
+  const answers = SOURCES.map((s) => answerOf.get(s));
 
   const counts = {};
   const problems = []; // every missing archive's message, including the late ones
@@ -1466,7 +1520,12 @@ async function searchAll(query, range, includeUndated) {
   answers.forEach((answer, i) => {
     const name = SOURCES[i].name;
     if (answer.status === "fulfilled") {
-      counts[name] = answer.value.total;
+      // A slower part (partOf) counts as its archive, and its results join
+      // that archive's list, so the archive doesn't get a second share.
+      const archive = SOURCES.find((s) => s.name === SOURCES[i].partOf) || SOURCES[i];
+      // Not the part's count: every newspaper page with the words counts
+      // there (often hundreds of thousands), which would swamp the number.
+      if (!SOURCES[i].partOf) counts[archive.name] = answer.value.total;
       undated += answer.value.undated || 0;
       notes.push(...(answer.value.notes || []));
       let results = answer.value.results;
@@ -1474,13 +1533,13 @@ async function searchAll(query, range, includeUndated) {
         results = [...results, ...answer.value.undatedResults]; // after the dated ones
         undatedShown += answer.value.undatedResults.length;
       }
-      scoredLists.push({
-        source: SOURCES[i],
-        items: results.map((item, position) => ({
-          ...item,
-          ...relevance.scoreResult(item, search, position, results.length),
-        })),
-      });
+      const items = results.map((item, position) => ({
+        ...item,
+        ...relevance.scoreResult(item, search, position, results.length),
+      }));
+      const archiveList = scoredLists.find((list) => list.source === archive);
+      if (archiveList) archiveList.items.push(...items);
+      else scoredLists.push({ source: archive, items });
     } else {
       const reason = answer.reason || {};
       console.error(reason.stillComing ? `${name} is still searching (it continues in the background)` : `${name} search failed: ${reason.message}`);
@@ -1517,10 +1576,12 @@ async function searchAll(query, range, includeUndated) {
       : item.description,
   }));
   // lostConnection: every archive failed because the site couldn't reach the internet.
-  const lostConnection = answers.every((answer) => answer.status === "rejected" && isConnectionError(answer.reason));
+  const lostConnection = archiveAnswers.every((answer) => answer.status === "rejected" && isConnectionError(answer.reason));
+  // Every archive failed outright (none still working in the background).
+  const allFailed = archiveAnswers.every((answer) => answer.status === "rejected" && !answer.reason?.stillComing);
   // sources: every archive that was asked, so the page can name them.
-  // stillComing: the archives the page should keep checking on.
-  return { results, counts, problems, stillComing, notes, period, lostConnection, sources: SOURCES.map((s) => s.name) };
+  // stillComing: the archives (or parts) the page should keep checking on.
+  return { results, counts, problems, stillComing, notes, period, lostConnection, allFailed, sources: archives.map((s) => s.name) };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
@@ -1721,10 +1782,11 @@ async function handleSearch(req, res, url) {
   const combined = await searchAll(request.query, request.range, request.includeUndated);
   // Every archive failed outright. (If one is still working in the
   // background, answer normally, so the page can wait for it.)
-  if (combined.problems.length === SOURCES.length && combined.stillComing.length === 0) {
+  if (combined.allFailed) {
     const error = combined.lostConnection ? NO_CONNECTION : combined.problems.join(" ");
     return sendJson(res, 502, { error, sources: combined.sources });
   }
+  delete combined.allFailed; // only for the check above
   return sendJson(res, 200, combined);
 }
 
@@ -1736,6 +1798,7 @@ function handleSearchStatus(res, url) {
   if (request.error) return sendJson(res, 400, { error: request.error });
   const sources = SOURCES.map((source) => ({
     name: source.name,
+    ...(source.partOf ? { partOf: source.partOf } : {}), // not shown on the progress line
     ...searchProgress(searchKey(source, request.query, request.range)),
   }));
   return sendJson(res, 200, { sources });

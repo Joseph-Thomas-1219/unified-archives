@@ -334,7 +334,11 @@
 
   <script>
     // How each archive's name reads in a sentence, and its website's short name.
-    const IN_SENTENCE = { "Library of Congress": "the Library of Congress", "National Archives": "the National Archives" };
+    const IN_SENTENCE = {
+      "Library of Congress": "the Library of Congress",
+      "Library of Congress books and newspapers": "the Library of Congress's books and newspapers",
+      "National Archives": "the National Archives",
+    };
     const inSentence = (source) => IN_SENTENCE[source] || source;
     const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana", "National Archives": "the National Archives Catalog" };
@@ -587,7 +591,9 @@
           return;
         }
         if (runningSearch !== myNumber || !Array.isArray(sources)) return;
-        showProgress(sources.filter((s) => s.state !== "idle"), pieces);
+        // A slower part of an archive (the Library's books and newspapers)
+        // doesn't hold up the results, so it isn't on this line.
+        showProgress(sources.filter((s) => s.state !== "idle" && !s.partOf), pieces);
       }
     }
 
@@ -628,6 +634,7 @@
     const lateBox = document.getElementById("late-results");
     const LATE_CHECK_EVERY_MS = 5000;
     const LATE_CHECK_FOR_MS = 3 * 60 * 1000;
+    const LOC_SLOW = "Library of Congress books and newspapers"; // the server's name for that background search
     let lateWatch = 0; // like searchNumber: an older round of checking stops when this changes
 
     function stopWatchingLate() {
@@ -681,7 +688,9 @@
       row.textContent = "";
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = `${name} results are ready — add them`;
+      button.textContent = name === LOC_SLOW
+        ? "Library of Congress books and newspapers are ready — add them"
+        : `${name} results are ready — add them`;
       button.addEventListener("click", () => addLateResults(myNumber, params, name, row, button));
       row.appendChild(button);
     }
@@ -701,13 +710,16 @@
       if (myNumber !== searchNumber) return; // a newer search replaced this one
       showAnswer(data, params, true);
       watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
-      const added = (data.results || []).filter((item) => item.source === name).length;
+      // Books and newspapers count as Library of Congress results, marked with sourcePart.
+      const added = (data.results || []).filter((item) => (item.sourcePart || item.source) === name).length;
+      const results = `result${added === 1 ? "" : "s"}`;
+      const what = name === LOC_SLOW ? `${results} from ${inSentence(name)}` : `${name} ${results}`;
       const done = document.createElement("p");
       done.tabIndex = -1; // so the keyboard can land here once the button is gone
       done.textContent = added
         // The whole list is ranked again with the new results, so say so:
         // cards the reader was looking at may have moved.
-        ? `Added ${added.toLocaleString()} ${name} result${added === 1 ? "" : "s"} to the list, and re-ordered it so the best matches from all archives come first.`
+        ? `Added ${added.toLocaleString()} ${what} to the list, and re-ordered it so the best matches from all archives come first.`
         : `${capitalize(inSentence(name))} answered, but had no results for this search.`;
       lateBox.prepend(done);
       done.focus({ preventScroll: true });
