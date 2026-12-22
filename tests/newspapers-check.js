@@ -1,7 +1,7 @@
 // tests/newspapers-check.js — the Library of Congress's books and newspapers
 // are searched only when asked for, and the site keeps to its limits.
 //
-// Usage:  node tests/newspapers-check.js      (takes about 80 seconds)
+// Usage:  node tests/newspapers-check.js      (takes about 20 seconds)
 // Starts the real server with made-up archives (newspapers-stub.js), so it
 // needs no internet and no keys. Prints pass/fail for each check and exits
 // with an error code if any check fails.
@@ -49,7 +49,7 @@ async function counting(action) {
   return { answer, made: requests.slice(before).map((r) => r.format) };
 }
 
-async function run() {
+async function run(server) {
   let step = await counting(() => search("alpha"));
   let data = step.answer.body;
   check(`an ordinary search makes 3 Library requests: ${step.made}`, step.made.length === 3 && !step.made.includes("books") && !step.made.includes("newspapers"));
@@ -69,6 +69,8 @@ async function run() {
   data = step.answer.body;
   check("the same search now includes them", data.booksAndNewspapers === true && data.results.some((r) => r.sourcePart));
   check("with no new requests", step.made.length === 0);
+  const folders = data.results.filter((r) => r.isFolder).map((r) => r.type);
+  check(`only manuscripts are marked as folders, not books or newspapers: ${folders}`, folders.join() === "Manuscript");
   step = await counting(() => ask("alpha"));
   check("asking again is ready at once, with no new requests", step.answer.body.state === "ready" && step.made.length === 0);
 
@@ -103,8 +105,8 @@ async function run() {
   }
   check(`the visitor reaches the search limit (${refused} refused)`, refused > 0);
 
-  console.log("      (waiting a minute for the Library's limit to clear)");
-  await pause(61000);
+  server.kill("SIGUSR2"); // moves its clock past the Library's minute (newspapers-stub.js)
+  await pause(300);
   step = await counting(() => ask("delta"));
   check("over the limit, a button click that would reach the Library is refused", step.answer.status === 429 && step.made.length === 0);
   step = await counting(() => ask("alpha"));
@@ -132,7 +134,7 @@ async function main() {
   try {
     for (let i = 0; i < 50 && !started; i++) await pause(100);
     if (!started) throw new Error(`the server didn't start (is port ${PORT} in use?)`);
-    await run();
+    await run(server);
   } catch (err) {
     check(`the checks ran to the end (${err.message})`, false);
   } finally {
