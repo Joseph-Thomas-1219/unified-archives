@@ -736,8 +736,10 @@ function cleanLocItem(r) {
   const title = isNewspaper ? rewriteNewspaperTitle(rawTitle) : rawTitle;
 
   // A manuscript folder: the Library says it has pages inside ("segments").
+  // It says the same of books, atlases and the like, which aren't folders.
+  const type = locType(r);
   const pages = Number(r.resources && r.resources[0] && r.resources[0].files);
-  const isFolder = !isNewspaper && r.hassegments === true && pages > 1;
+  const isFolder = type === "Manuscript" && r.hassegments === true && pages > 1;
   // A long "collection; series; folder" title: the card leads with the part
   // that says what the folder holds, and "From:" names the collection.
   const longTitle = isFolder ? splitLongTitle(title) : null;
@@ -749,7 +751,7 @@ function cleanLocItem(r) {
     isFolder,
     folderLabel: isFolder ? folderLabel(pages) : null,
     date: tidyDate(cleanLocDate(first(r.dates)) || r.date || null),
-    type: locType(r),
+    type,
     institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
     country: [UNITED_STATES],
     thumbnail: thumb ? thumb.split("#")[0] : null, // drop the "#h=..&w=.." size note
