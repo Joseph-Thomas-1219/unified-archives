@@ -66,6 +66,15 @@
     .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 system-ui, sans-serif; color: var(--muted); }
     .search-notes p:last-child { margin-bottom: 14px; }
     .search-notes .see-all a { white-space: nowrap; }
+    /* "Also try: ..." searches, written like links. */
+    .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 system-ui, sans-serif; color: var(--muted); overflow-wrap: anywhere; }
+    .suggestions button { padding: 0; font: inherit; text-align: left; background: none; color: var(--muted); }
+    .suggestions button .words { color: var(--accent); text-decoration: underline; }
+    /* Phones: one suggestion per line, so none of the dots dangle. */
+    @media (max-width: 420px) {
+      .suggestions button { display: block; padding: 3px 0; }
+      .suggestions .dot { display: none; }
+    }
     #results-area:focus { outline: none; }
     .result {
       display: flex; gap: 16px; padding: 16px; margin-bottom: 12px;
@@ -285,6 +294,8 @@
         <!-- An archive that didn't answer in time: a note, later an "add them"
              button. Also role="status", so the change is read out politely. -->
         <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
+        <!-- Other words for this search (see suggestions.js). -->
+        <p class="suggestions" id="suggestions" hidden></p>
         <div class="search-notes" id="search-notes"></div>
         <details class="overview" id="overview" hidden>
           <summary id="overview-title">Narrow these results</summary>
@@ -451,6 +462,7 @@
       allResults = [];
       clearFilters();
       closeDetails();
+      showSuggestions([]);
       statusLine.textContent = "";
       searchNotes.textContent = "";
       resultsBox.textContent = "";
@@ -471,6 +483,7 @@
 
       statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
       stopWatchingLate();
+      showSuggestions([]);
       searchNotes.textContent = "";
       resultsBox.textContent = "";
       overview.hidden = true;
@@ -523,6 +536,7 @@
       const notes = [...(data.notes || []), ...problems];
       noteText = notes.length ? " Note: " + notes.join(" ") : "";
       showSearchNotes(query, Boolean(from || to), asked, data.period);
+      showSuggestions(data.suggestions || [], params);
 
       if (!data.results || data.results.length === 0) {
         allResults = [];
@@ -769,6 +783,46 @@
           ? `Ranked with emphasis on ${years}, the year in your search. Set From/To to filter by date.`
           : `Ranked with emphasis on ${years}, where most close matches are dated. Set From/To to choose your own period.`;
       }
+    }
+
+    // ---------- "Also try" searches ----------
+    // Other words the archives may use for this search (see suggestions.js).
+    // Nothing is searched until one is clicked.
+    function showSuggestions(suggestions, params) {
+      const line = document.getElementById("suggestions");
+      line.textContent = "";
+      line.hidden = !suggestions.length;
+      if (!suggestions.length) return;
+      line.append("Also try: ");
+      suggestions.forEach(({ query, note }, i) => {
+        if (i) {
+          const dot = document.createElement("span");
+          dot.className = "dot";
+          dot.textContent = " · ";
+          line.appendChild(dot);
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        const words = document.createElement("span");
+        words.className = "words";
+        words.textContent = query;
+        button.appendChild(words);
+        if (note) button.append(` (${note})`);
+        button.addEventListener("click", () => searchSuggestion(query, params));
+        line.appendChild(button);
+      });
+    }
+
+    // A new search for the suggested words, keeping the years and the
+    // "include undated" choice of the search on screen.
+    function searchSuggestion(query, params) {
+      const next = new URLSearchParams(params);
+      next.set("q", query);
+      fillForm(next);
+      history.pushState(null, "", "?" + next);
+      // The clicked button is about to disappear, so keep the keyboard here.
+      document.getElementById("results-area").focus({ preventScroll: true });
+      runSearch(next);
     }
 
     // ---------- Footer credits: the archives this search asked ----------
