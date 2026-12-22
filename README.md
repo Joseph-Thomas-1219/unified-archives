@@ -34,6 +34,18 @@ Deployed on Render (see "Deploying" below). Next: a ranking check across many se
 2. Copy `.env.example` to a new file named `.env` and paste your keys after the `=` signs: `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`. Europeana and the National Archives are optional; without a key, the site leaves that archive out. `.env` is never uploaded to GitHub.
 3. In this folder, run `npm start`, then open http://localhost:3000
 
+## Ranking check
+
+Judge the top 10 results of many searches by eye, to see whether a ranking change makes them better. It runs only on your computer.
+
+1. Before the change, start the site: `npm start`
+2. In a second Terminal window: `node tests/judge.js before`, then open http://127.0.0.1:3200
+3. Mark each result Good, Okay or Off-topic (Tab to move, 1 / 2 / 3 to judge). Progress is saved as you go; Control + C stops it.
+4. Make the change, restart the site (Control + C, `npm start`), and run `node tests/judge.js after`.
+5. Compare at http://127.0.0.1:3200/scores
+
+The 12 shared searches are in `tests/ranking-searches.json`. To add your own, make `tests/results/my-searches.txt` (never uploaded), one search per line, with an optional range: `gold rush letters | 1848-1860`. New searches are spaced at least 25 seconds apart to respect the Library of Congress's limit. Verdicts are saved in `tests/results/judgments.json`; for National Archives results only counts are kept (its terms), so those are judged again in each run. `node tests/judge-check.js` checks the tool without the internet.
+
 ## Deploying
 
 The site is one small Node server (`server.js`) with no add-ons to install. On a hosting service, set these as environment variables (the host's settings page, not a file you upload):

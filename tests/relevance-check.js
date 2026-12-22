@@ -31,7 +31,12 @@ const SEARCHES = [
 
 const SHORT = { "DPLA": "DPLA", "Library of Congress": "LoC ", "Europeana": "Eur " };
 
+// The National Archives' terms forbid storing what its API returns, so none of
+// those results' details go into the file.
+const NOT_SAVED = "National Archives result (not saved, per its terms)";
+
 function line(rank, item) {
+  if (item.source === "National Archives") return `${String(rank).padStart(2)}. ${NOT_SAVED}`;
   const score = item.score != null ? ` [${item.tier || "?"} ${item.score.toFixed(1)}]` : "";
   const similar = item.similarCount ? ` (+${item.similarCount})` : "";
   return (
@@ -76,7 +81,11 @@ async function run(label) {
   console.log(`Saved ${path.relative(process.cwd(), file)}`);
 }
 
-run(process.argv[2] || "results").catch((err) => {
-  console.error("Could not reach the site. Is it running (npm start)?", err.message);
-  process.exit(1);
-});
+module.exports = { line, NOT_SAVED }; // for judge-check.js
+
+if (require.main === module) {
+  run(process.argv[2] || "results").catch((err) => {
+    console.error("Could not reach the site. Is it running (npm start)?", err.message);
+    process.exit(1);
+  });
+}

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Judging search results</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 0 auto; padding: 1rem; }
+  li { display: flex; gap: 0.75rem; padding: 0.75rem; border-bottom: 1px solid #ccc; }
+  li:focus { outline: 3px solid #1a56db; }
+  ol { padding: 0; }
+  img { width: 90px; height: 90px; object-fit: contain; flex: none; }
+  .nothing { width: 90px; flex: none; }
+  .title { font-weight: 600; }
+  .small { color: #555; font-size: 0.9rem; }
+  button { font: inherit; padding: 0.25rem 0.75rem; margin: 0.25rem 0.25rem 0 0; cursor: pointer; }
+  button[aria-pressed="true"] { background: #1a56db; color: white; }
+  .warning { background: #fff3cd; padding: 0.5rem; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid #ccc; padding: 0.35rem; text-align: left; vertical-align: top; }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script>
+// All text from the archives goes in with textContent (never innerHTML), so
+// nothing in a title can run as code on this page.
+const main = document.getElementById("main");
+const LABELS = [["good", "Good"], ["okay", "Okay"], ["offtopic", "Off-topic"]];
+
+function make(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text !== undefined && text !== null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function button(text, onClick) {
+  const b = make("button", text);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+function webLink(address, text) {
+  if (!/^https?:\/\//i.test(address || "")) return make("span", "(no link)", "small");
+  const a = make("a", text);
+  a.href = address;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+async function getJson(address, options) {
+  const response = await fetch(address, options);
+  const body = await response.json();
+  if (!response.ok || body.error) throw new Error(body.error || "Something went wrong.");
+  return body;
+}
+
+// ---------- Judging ----------
+let current = Number(location.hash.slice(1)) || 0;
+
+async function show(n, again) {
+  current = n;
+  location.hash = n;
+  main.replaceChildren(make("p", "Getting results… This can take a minute or two: searches are spaced out to respect the Library of Congress's limit."));
+  let data;
+  try {
+    data = await getJson(`/search?n=${n}${again ? "&again=1" : ""}`);
+  } catch (err) {
+    if (current === n) main.replaceChildren(make("p", err.message, "warning"), button("Try again", () => show(n, again)));
+    return;
+  }
+  if (current === n) draw(data); // you may have moved on while waiting
+}
+
+function navigation(data) {
+  const nav = make("p");
+  const previous = button("← Previous search", () => show(data.n - 1));
+  previous.disabled = data.n === 0;
+  const next = button("Next search →", () => show(data.n + 1));
+  next.disabled = data.n === data.count - 1;
+  const scores = make("a", "Scores");
+  scores.href = "/scores";
+  nav.append(previous, next, " ", scores);
+  return nav;
+}
+
+function draw(data) {
+  const s = data.search;
+  const years = s.from || s.to ? ` (${s.from || ""}–${s.to || ""})` : "";
+  main.replaceChildren(
+    make("p", `Run "${data.run}" · search ${data.n + 1} of ${data.count}`, "small"),
+    make("h1", s.q + years),
+    make("p", `Goal: ${s.goal}`),
+    navigation(data),
+  );
+  for (const error of data.errors) main.append(make("p", error, "warning"));
+  if (data.finished) {
+    main.append(
+      make("p", `Already judged in this run. Score: ${data.finished.score.toFixed(2)}.`),
+      button("Fetch and judge again (National Archives results start over)", () => show(data.n, true)),
+    );
+    return;
+  }
+  if (data.missing.length) {
+    main.append(
+      make("p", `Missing from this answer: ${data.missing.join(", ")}. This search won't count as a fair comparison.`, "warning"),
+      button("Fetch again", () => show(data.n, true)),
+    );
+  }
+  main.append(make("p", "Keyboard: Tab moves between results; with a result selected, press 1 for Good, 2 for Okay, 3 for Off-topic. National Archives verdicts are kept only as counts (its terms), so you judge those results again in every run, and again if you stop partway through a search.", "small"));
+  if (!data.items.length) main.append(make("p", "No results. This search scores 0."));
+
+  const progress = make("p");
+  progress.setAttribute("role", "status");
+  const count = () => {
+    const done = data.items.filter((item) => item.verdict).length;
+    progress.textContent = `${done} of ${data.items.length} judged` + (done === data.items.length ? " — done!" : "");
+  };
+  const list = make("ol");
+  const rows = [];
+  const redraw = () => rows.forEach((row, i) => row.buttons.forEach((b, k) => b.setAttribute("aria-pressed", String(data.items[i].verdict === LABELS[k][0]))));
+
+  async function choose(i, verdict) {
+    try {
+      await getJson("/verdict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n: data.n, id: data.id, i, verdict }) });
+    } catch (err) {
+      progress.textContent = `Not saved: ${err.message}`;
+      return;
+    }
+    const item = data.items[i];
+    item.verdict = verdict;
+    data.items.forEach((other) => { if (item.link && other.link === item.link && other.source === item.source) other.verdict = verdict; });
+    redraw();
+    count();
+    if (rows[i + 1]) rows[i + 1].li.focus();
+  }
+
+  data.items.forEach((item, i) => {
+    const li = make("li");
+    li.tabIndex = 0;
+    let picture = make("span", "", "nothing");
+    if (item.thumbnail) {
+      picture = make("img");
+      picture.alt = "";
+      picture.referrerPolicy = "no-referrer";
+      picture.src = item.thumbnail;
+    }
+    const text = make("div");
+    const buttons = LABELS.map(([value, label]) => button(label, () => choose(i, value)));
+    text.append(
+      make("div", `${i + 1}. ${item.title}`, "title"),
+      make("div", [item.date || "no date", item.type || "type unknown", item.institution, item.source].filter(Boolean).join(" · "), "small"),
+      webLink(item.link, "Open the original"),
+    );
+    const bar = make("div");
+    bar.append(...buttons);
+    text.append(bar);
+    li.append(picture, text);
+    li.addEventListener("keydown", (event) => {
+      const k = ["1", "2", "3"].indexOf(event.key);
+      if (k < 0 || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      choose(i, LABELS[k][0]);
+    });
+    rows.push({ li, buttons });
+    list.append(li);
+  });
+  redraw();
+  count();
+  main.append(list, progress, navigation(data));
+}
+
+// ---------- Scores ----------
+const number = (x) => (x === null || x === undefined ? "–" : x.toFixed(2));
+
+function cell(result) {
+  if (!result) return "not fetched";
+  if (result.final) return number(result.score);
+  return `NOT FINAL: ${number(result.score)} so far (${result.judged} of ${result.total} judged)`;
+}
+
+function table(rows) {
+  const el = make("table");
+  rows.forEach((cells, i) => {
+    const tr = make("tr");
+    for (const text of cells) tr.append(make(i === 0 ? "th" : "td", text));
+    el.append(tr);
+  });
+  return el;
+}
+
+async function showScores(a, b) {
+  let data;
+  try {
+    data = await getJson(a ? `/score-data?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}` : "/score-data");
+  } catch (err) {
+    main.replaceChildren(make("p", err.message, "warning"));
+    return;
+  }
+  const selects = [data.a, data.b].map((chosen) => {
+    const select = make("select");
+    for (const run of data.runs) select.append(new Option(run, run, false, run === chosen));
+    return select;
+  });
+  const form = make("p", "Compare ");
+  form.append(selects[0], " with ", selects[1], " ", button("Show", () => showScores(selects[0].value, selects[1].value)));
+  const back = make("p");
+  const link = make("a", "← Back to judging");
+  link.href = "/";
+  back.append(link);
+
+  const change = (row) => {
+    const by = row.change === null ? "" : ` (${row.change > 0 ? "+" : ""}${row.change.toFixed(2)})`;
+    return [row.verdict.toUpperCase() + by, ...row.unfair].join(" · ");
+  };
+  const rows = data.rows.map((row) => {
+    const s = row.search;
+    const years = s.from || s.to ? ` (${s.from || ""}–${s.to || ""})` : "";
+    return [s.q + years, cell(row.a), cell(row.b), change(row)];
+  });
+  const overall = (side, name) =>
+    `Overall "${name}": ${number(side.score)} — ${side.final ? "final" : `NOT FINAL (${side.done} of ${side.of} searches finished)`}`;
+
+  main.replaceChildren(
+    make("h1", "Scores"),
+    back,
+    make("p", "1 = all Good, 0 = all Off-topic."),
+    form,
+    make("p", data.a === data.b ? "Only one run is being shown. Once you have judged a second run, pick it above to compare." : ""),
+    make("p", overall(data.a_overall, data.a), "title"),
+    make("p", overall(data.b_overall, data.b), "title"),
+    make("p", data.fair.count
+      ? `On the ${data.fair.count} search(es) that are finished and fair in both: "${data.a}" ${number(data.fair.a)}, "${data.b}" ${number(data.fair.b)}.`
+      : "No search is finished and fair in both runs yet."),
+    table([["Search", data.a, data.b, "Change"], ...rows]),
+  );
+}
+
+if (location.pathname === "/scores") showScores();
+else {
+  show(current);
+}
+</script>
+</body>
+</html>
