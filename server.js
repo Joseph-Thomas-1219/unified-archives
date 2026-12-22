@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
+const { suggest } = require("./suggestions"); // "Also try" searches
 const { UNITED_STATES, europeanaCountry, dplaCountry } = require("./countries"); // where items are kept
 const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
 const { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, folderLabel } = require("./folders"); // folders, file codes, newspaper pages
@@ -1616,7 +1617,11 @@ async function searchAll(query, range, includeUndated) {
   // stillComing: the archives the page should keep checking on.
   // booksAndNewspapers: whether the Library's books and newspapers are in
   // this list (if not, the page offers a button to search them).
-  return { results, counts, problems, stillComing, notes, period, lostConnection, allFailed, booksAndNewspapers, booksIncomplete, sources: archives.map((s) => s.name) };
+  // suggestions: other words for this search, offered but not searched.
+  return {
+    results, counts, problems, stillComing, notes, period, lostConnection, allFailed, booksAndNewspapers, booksIncomplete,
+    sources: archives.map((s) => s.name), suggestions: suggest(query, range),
+  };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.
