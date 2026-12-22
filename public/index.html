@@ -200,22 +200,40 @@
     }
     .citation[hidden] { display: none; }
     .citation p { margin: 0 0 8px; }
-    .citation .note, .saved-note { font: 0.78rem var(--sans); color: var(--muted); }
+    .citation .action { margin-bottom: 8px; }
+    .citation .note, .saved-note { margin: 0; font: 0.85rem/1.45 var(--sans); color: var(--muted); }
+    /* The saved-sources window: heading and buttons stay put, the list scrolls. */
     dialog#saved-dialog {
-      width: calc(100% - 32px); max-width: 720px; padding: 0;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
+      box-sizing: border-box; width: calc(100% - 24px); max-width: 760px; max-height: calc(100vh - 32px); padding: 0;
+      border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text);
     }
+    dialog#saved-dialog[open] { display: flex; flex-direction: column; }
     dialog#saved-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
-    .saved-head, .saved-foot { padding: 14px 18px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .saved-head, .saved-foot { flex: none; padding: 14px 20px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .saved-head { justify-content: space-between; border-bottom: 1px solid var(--border); }
-    .saved-head h2 { margin: 0; font-size: 1.2rem; }
-    .saved-foot { border-top: 1px solid var(--border); }
-    .saved-body { padding: 4px 18px; max-height: 55vh; overflow-y: auto; }
-    .saved-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .saved-head h2 { margin: 0; font-size: 1.3rem; }
+    .saved-foot { border-top: 1px solid var(--border); background: var(--bg); }
+    .saved-foot #remove-all { margin-left: auto; } /* away from the buttons that keep things */
+    .saved-foot .saved-note { flex-basis: 100%; margin-top: 4px; }
+    .saved-body { flex: 1 1 auto; min-height: 90px; padding: 4px 20px; overflow-y: auto; }
+    .saved-body > .saved-note { padding: 14px 0; }
+    .saved-item { display: flex; gap: 16px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--border); }
     .saved-item:last-child { border-bottom: 0; }
-    .saved-item p { flex: 1; margin: 0; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
-    .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem var(--sans); }
-    button.quiet { color: var(--accent); background: var(--bg); border: 1px solid var(--border); }
+    /* Set like a bibliography: every line after the first is indented. */
+    .saved-item p { flex: 1; min-width: 0; margin: 0; padding-left: 1.6em; text-indent: -1.6em; font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
+    .saved-foot button, .saved-head button { padding: 7px 12px; font: 0.9rem var(--sans); }
+    button.quiet { color: var(--accent); background: var(--card); border: 1px solid var(--border); }
+    button.quiet:hover:enabled { border-color: var(--accent); }
+    button:disabled { cursor: default; }
+    .saved-foot button:disabled { opacity: 0.5; }
+    @media (max-width: 599px) { /* phones: more room for the list */
+      .saved-head, .saved-foot { padding: 10px 14px; }
+      .saved-body { padding: 0 14px; }
+      .saved-foot button { padding: 6px 10px; font-size: 0.85rem; }
+      .saved-foot #remove-all { margin-left: 0; }
+      .saved-item { flex-direction: column; gap: 8px; }
+      .saved-item p { flex: none; width: 100%; box-sizing: border-box; }
+    }
 
     /* ---------- Result details ----------
        Two ways to show them, so they never cover another result:
@@ -307,7 +325,7 @@
     }
     /* Fingers need bigger targets than a mouse. */
     @media (pointer: coarse) {
-      button.chip, button.action, button.subject, button.clear { min-height: 40px; }
+      button.chip, button.action, button.subject, button.clear, button.quiet, .saved-foot button { min-height: 40px; }
       .overview summary, .search-notes summary { padding: 10px 0; }
     }
 
@@ -1984,7 +2002,6 @@
       if (!saved.length) {
         const empty = document.createElement("p");
         empty.className = "saved-note";
-        empty.style.padding = "12px 0";
         empty.textContent = "Nothing saved yet. Click ☆ Save on any result to add it here.";
         list.appendChild(empty);
         return;
@@ -2000,9 +2017,13 @@
         remove.textContent = "Remove";
         remove.setAttribute("aria-label", `Remove ${entry.title}`);
         remove.addEventListener("click", () => {
+          const position = [...list.children].indexOf(row);
           saved = saved.filter((e) => e.key !== entry.key);
           storeSaved();
           drawSavedList();
+          // This button is gone, so put the keyboard on the next one (or on Close).
+          const others = list.querySelectorAll("button");
+          (others[position] || others[position - 1] || document.getElementById("saved-close")).focus();
         });
         row.append(p, remove);
         list.appendChild(row);
@@ -2015,6 +2036,7 @@
       saved = [];
       storeSaved();
       drawSavedList();
+      document.getElementById("saved-close").focus();
     });
 
     // ---------- Exports ----------
