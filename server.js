@@ -1626,7 +1626,7 @@ async function searchAll(query, range, includeUndated) {
   // sources: every archive that was asked, so the page can name them.
   // stillComing: the archives (or parts) the page should keep checking on.
   // suggestions: other words for this search, offered but not searched.
-  return { results, counts, problems, stillComing, notes, period, lostConnection, allFailed, sources: archives.map((s) => s.name), suggestions: suggest(query) };
+  return { results, counts, problems, stillComing, notes, period, lostConnection, allFailed, sources: archives.map((s) => s.name), suggestions: suggest(query, range) };
 }
 
 // Read a "From"/"To" year from the page. Blank means no limit.

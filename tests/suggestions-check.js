@@ -11,7 +11,7 @@ function check(name, ok) {
   if (!ok) failures += 1;
   console.log(`${ok ? "pass" : "FAIL"}  ${name}`);
 }
-const queries = (search, groups) => suggest(search, groups).map((s) => s.query);
+const queries = (search, range) => suggest(search, range).map((s) => s.query);
 function includes(search, want) {
   const got = queries(search);
   check(`"${search}" suggests "${want}": ${JSON.stringify(got)}`, got.includes(want));
@@ -77,8 +77,53 @@ nothing("");
 nothing("!!!");
 nothing("1918");
 
+// ---------- Periods ----------
+// Exactly these suggestions, for these words and From/To years.
+function exactly(search, want, range) {
+  const got = queries(search, range);
+  const when = range ? ` (${range.from || ""}-${range.to || ""})` : "";
+  check(`"${search}"${when}: ${JSON.stringify(got)}`, JSON.stringify(got) === JSON.stringify(want));
+}
+exactly("war bonds 1943", ["Kriegsanleihe", "war loan 1943"]);
+exactly("war bonds", ["Kriegsanleihe", "war loan"], { from: 1941, to: 1945 });
+exactly("war bonds", ["Kriegsanleihe", "war loan"], { from: 1941, to: null });
+exactly("war bonds 1917", ["Liberty Loan 1917", "Kriegsanleihe", "emprunt de la défense nationale", "war loan 1917"]);
+exactly("war bonds", queries("war bonds"), { from: null, to: 1920 });
+exactly("european war 1939", []);
+exactly("european war", [], { from: 1939, to: 1945 });
+exactly("Spanish flu 1957", []); // "flu" inside it doesn't slip through
+exactly("flu 1957", ["influenza 1957", "grippe 1957"]);
+check("no Selective Service for the Civil War", !queries("conscription 1863").includes("Selective Service 1863"));
+
+check("World War I veterans, 1930-1935", queries("World War I veterans", { from: 1930, to: 1935 }).includes("First World War veterans"));
+check("internment records of the 1980s redress", queries("Japanese American internment 1988").includes("Japanese American incarceration 1988"));
+
+// ---------- Foreign words: English on its own ----------
+exactly("refugiados españoles", ["refugees", "displaced persons", "réfugiés", "Flüchtlinge"]);
+exactly("refugiados 1939", ["refugees 1939", "réfugiés", "Flüchtlinge"]);
+
+// ---------- Set phrases ----------
+exactly("slave trade", []);
+exactly("american indian movement", []);
+exactly("Civil Rights Act", []);
+exactly("Selective Service Act", []);
+exactly("Immigration Act 1924", []);
+includes("slave trade refugees", "slave trade displaced persons");
+
+// ---------- "abolition" only on its own ----------
+includes("abolition", "antislavery");
+includes("abolition 1850", "antislavery 1850");
+nothing("abolition of the death penalty");
+
+// ---------- Arriving and leaving are told apart ----------
+const noteOf = (search, want) => suggest(search).find((s) => s.query === want)?.note;
+check("emigration note", noteOf("immigration", "emigration") === "leaving a country");
+check("immigration note", noteOf("emigration", "immigration") === "moving into a country");
+check("emigrants note", noteOf("immigrants", "emigrants") === "people leaving");
+check("immigrants note", noteOf("emigrants", "immigrants") === "people arriving");
+
 // ---------- The list itself is well formed ----------
-const allowed = ["term", "language", "note", "matchOnly"];
+const allowed = ["term", "language", "note", "matchOnly", "years", "alone"];
 const problems = [];
 const seenTerms = new Map();
 GROUPS.forEach((group, i) => {
@@ -94,6 +139,9 @@ GROUPS.forEach((group, i) => {
     }
     for (const field of Object.keys(t)) {
       if (!allowed.includes(field)) problems.push(`${where}, "${t.term}": unknown field "${field}"`);
+    }
+    if (t.years && !(t.years.length === 2 && t.years.every(Number.isInteger) && t.years[0] <= t.years[1])) {
+      problems.push(`${where}, "${t.term}": years should look like [1914, 1919]`);
     }
     const k = key(t.term);
     if (seenTerms.has(k)) problems.push(`"${t.term}" is listed twice (${seenTerms.get(k)} and ${where})`);

@@ -70,6 +70,11 @@
     .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 system-ui, sans-serif; color: var(--muted); overflow-wrap: anywhere; }
     .suggestions button { padding: 0; font: inherit; text-align: left; background: none; color: var(--muted); }
     .suggestions button .words { color: var(--accent); text-decoration: underline; }
+    /* Phones: one suggestion per line, so none of the dots dangle. */
+    @media (max-width: 420px) {
+      .suggestions button { display: block; padding: 3px 0; }
+      .suggestions .dot { display: none; }
+    }
     #results-area:focus { outline: none; }
     .result {
       display: flex; gap: 16px; padding: 16px; margin-bottom: 12px;
@@ -790,7 +795,12 @@
       if (!suggestions.length) return;
       line.append("Also try: ");
       suggestions.forEach(({ query, note }, i) => {
-        if (i) line.append(" · ");
+        if (i) {
+          const dot = document.createElement("span");
+          dot.className = "dot";
+          dot.textContent = " · ";
+          line.appendChild(dot);
+        }
         const button = document.createElement("button");
         button.type = "button";
         const words = document.createElement("span");
