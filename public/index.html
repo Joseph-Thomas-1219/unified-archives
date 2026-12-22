@@ -287,7 +287,7 @@
         <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
         <div class="search-notes" id="search-notes"></div>
         <details class="overview" id="overview" hidden>
-          <summary>Narrow these results</summary>
+          <summary id="overview-title">Narrow these results</summary>
           <p class="hint" id="overview-hint"></p>
           <div id="facets"></div>
         </details>
@@ -855,6 +855,11 @@
       const set = filters[group];
       set.has(value) ? set.delete(value) : set.add(value);
       showResults();
+      // The panel was redrawn, so put the keyboard back on the same button.
+      const key = `${group}:${value}`;
+      const again = [...document.getElementById("facets").querySelectorAll("button")]
+        .find((b) => b.filterKey === key && !b.disabled);
+      (again || document.getElementById("overview-title")).focus({ preventScroll: true });
     }
 
     // Show the results that match the filters, and redraw the panel.
@@ -904,7 +909,11 @@
         clear.type = "button";
         clear.className = "clear";
         clear.textContent = "Clear all filters";
-        clear.addEventListener("click", () => { clearFilters(); showResults(); });
+        clear.addEventListener("click", () => {
+          clearFilters();
+          showResults();
+          document.getElementById("overview-title").focus({ preventScroll: true }); // this button is gone
+        });
         facets.appendChild(clear);
       }
     }
@@ -958,6 +967,7 @@
       c.className = "count";
       c.textContent = count.toLocaleString();
       b.appendChild(c);
+      b.filterKey = `${group}:${value}`; // to find it again after a redraw
       b.addEventListener("click", () => toggle(group, value));
       return b;
     }
@@ -1010,6 +1020,7 @@
           const bar = document.createElement("button");
           bar.type = "button";
           bar.className = "decade" + (n === 0 ? " empty" : "");
+          bar.filterKey = `decade:${d}`;
           bar.setAttribute("aria-pressed", filters.decade.has(String(d)) ? "true" : "false");
           bar.setAttribute("aria-label", `${d}s: ${n} result${n === 1 ? "" : "s"}`);
           const fill = document.createElement("span");

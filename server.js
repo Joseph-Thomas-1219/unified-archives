@@ -384,7 +384,7 @@ function cleanDplaItem(doc) {
     type: dplaType(src),
     institution: nameOf(doc.dataProvider) || nameOf(doc.provider),
     // Where the item is kept, as a list (see countries.js).
-    country: dplaCountry(nameOf(doc.dataProvider) || nameOf(doc.provider)),
+    country: dplaCountry(nameOf(doc.provider), nameOf(doc.dataProvider)),
     // Calisphere thumbnails need DPLA's original record to be rewritten. If it
     // wasn't downloaded (date searches), the old address stays until
     // fixCalisphereThumbnails has looked those items up.

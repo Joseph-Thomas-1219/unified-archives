@@ -24,11 +24,15 @@ same("Europeana: several", europeanaCountry(["France", "Germany", "France"]), ["
 same("Europeana: long US name", europeanaCountry(["United States of America"]), ["United States"]);
 same("Europeana: none", europeanaCountry(undefined), []);
 same("Europeana: empty", europeanaCountry([""]), []);
-same("DPLA: ordinary", dplaCountry("The New York Public Library"), ["United States"]);
-same("DPLA: abroad", dplaCountry("Universidad Complutense de Madrid"), ["Spain"]);
-same("DPLA: Toronto college", dplaCountry("University of Toronto - Robarts Library"), ["Canada"]);
-same("DPLA: Oxford, Georgia", dplaCountry("Oxford College Library (Oxford, Ga.)"), ["United States"]);
-same("DPLA: no institution", dplaCountry(null), ["United States"]);
+same("DPLA: state hub item", dplaCountry("The Portal to Texas History", "El Paso Public Library"), ["United States"]);
+same("DPLA: hub, no holder", dplaCountry("PA Digital", null), ["United States"]);
+same("DPLA: abroad", dplaCountry("HathiTrust", "Universidad Complutense de Madrid"), ["Spain"]);
+same("DPLA: known American in HathiTrust", dplaCountry("HathiTrust", "University of Michigan"), ["United States"]);
+same("DPLA: unknown HathiTrust holder", dplaCountry("HathiTrust", "Some Unlisted Library"), []);
+same("DPLA: unknown Internet Archive holder", dplaCountry("Internet Archive", "Some Unlisted Library"), []);
+same("DPLA: unknown BHL holder", dplaCountry("Biodiversity Heritage Library", null), []);
+same("DPLA: Toronto college", dplaCountry("Internet Archive", "University of Toronto - Robarts Library"), ["Canada"]);
+same("DPLA: Oxford, Georgia", dplaCountry("Digital Library of Georgia", "Oxford College Library (Oxford, Ga.)"), ["United States"]);
 
 // ---------- The page's filter code ----------
 const page = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
@@ -43,12 +47,18 @@ function element() {
     append(...parts) { parts.forEach((p) => this.children.push(p)); },
     setAttribute(name, value) { this.attributes[name] = value; },
     addEventListener(name, fn) { this.listeners[name] = fn; },
+    focus() { focused = this; },
+    querySelectorAll() { // every button inside
+      return this.children.filter((c) => typeof c !== "string")
+        .flatMap((c) => [...(c.type === "button" ? [c] : []), ...c.querySelectorAll()]);
+    },
     set textContent(value) { this.text = value; this.children = []; },
     get textContent() { return this.text + this.children.map((c) => (typeof c === "string" ? c : c.textContent)).join(" "); },
     set innerHTML(value) { this.children = []; },
   };
 }
 const byId = {};
+let focused = null; // what the keyboard is on
 const sandbox = {
   document: { createElement: element, getElementById: (id) => (byId[id] = byId[id] || element()) },
   resultsBox: element(), statusLine: element(), summaryText: "", noteText: "",
@@ -99,6 +109,19 @@ sandbox.list = [...list, item("f", "DPLA", ["Spain"], false)];
 run("allResults = list; dropFiltersWithNoResults(); showResults();");
 same("choices survive late results", shown(), ["c", "d", "e", "f"]);
 check("folder switch survives", run('filters.folders.has("hide")'));
+
+// ---------- Keyboard focus after a redraw ----------
+focused = null;
+run("showResults();"); // results loading or arriving late
+check("loading results doesn't move focus", focused === null);
+press("Held in", "Spain"); // switches Spain off
+check("focus returns to the pressed chip", focused !== null && focused.filterKey === "country:Spain");
+check("it is the redrawn button", groups().find((g) => g.title === "Held in").chips.includes(focused));
+press("Folders", "Hide"); // switches folders back on
+check("focus returns to Hide folders", focused.filterKey === "folders:hide");
+press("Folders", "Hide");
+byId.facets.querySelectorAll().find((b) => b.textContent === "Clear all filters").listeners.click();
+check("Clear all moves focus to the panel title", focused === byId["overview-title"]);
 
 run("clearFilters(); showResults();");
 same("clear all", shown(), ["a", "b", "c", "d", "e", "f"]);
