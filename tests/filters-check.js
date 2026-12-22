@@ -120,7 +120,7 @@ check("it is the redrawn button", groups().find((g) => g.title === "Held in").ch
 press("Folders", "Hide"); // switches folders back on
 check("focus returns to Hide folders", focused.filterKey === "folders:hide");
 press("Folders", "Hide");
-byId.facets.querySelectorAll().find((b) => b.textContent === "Clear all filters").listeners.click();
+byId["clear-box"].querySelectorAll().find((b) => b.textContent === "Clear all filters").listeners.click();
 check("Clear all moves focus to the panel title", focused === byId["overview-title"]);
 
 run("clearFilters(); showResults();");

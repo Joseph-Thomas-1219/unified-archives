@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Unified Archives</title>
   <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/fonts/besley-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
   <style>
     :root {
       --bg: #faf8f4;
@@ -13,24 +16,34 @@
       --muted: #666;
       --accent: #7a3b1e;
       --border: #e2ddd3;
+      --serif: Besley, Georgia, serif;                    /* site name, headings, record titles */
+      --sans: "Libre Franklin", system-ui, sans-serif;    /* everything else */
     }
     body {
       margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
+      font-family: var(--sans);
+      line-height: 1.45;
       background: var(--bg);
       color: var(--text);
     }
     main { max-width: 760px; margin: 0 auto; padding: 32px 16px; }
-    h1 { margin: 0 0 4px; font-size: 2rem; }
+    h1, h2 { font-family: var(--serif); font-weight: 600; line-height: 1.25; }
+    h1 { margin: 0 0 4px; font-size: 1.75rem; }
+    h1 a { color: inherit; text-decoration: none; }
+    body:not(.start) .tagline { display: none; } /* room for results */
+    body:not(.start) .topbar { margin-bottom: 12px; }
+    button, input { font-family: inherit; }
     .tagline { margin: 0 0 24px; color: var(--muted); }
     form { display: flex; flex-wrap: wrap; gap: 8px; }
     input[type="search"], input[type="number"] {
-      padding: 10px 12px; font-size: 1rem;
-      border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 12px; font-size: 1rem; color: var(--text); background: var(--card);
+      border: 1px solid var(--muted); border-radius: 6px;
     }
-    input[type="search"] { flex: 1 1 240px; min-width: 0; }
+    input::placeholder { color: var(--muted); opacity: 1; }
+    input[type="search"] { flex: 1 1 0; min-width: 0; } /* "0" keeps Search beside it on phones */
     .years { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 0.95rem; }
     .years label { display: flex; gap: 6px; align-items: center; }
+    @media (max-width: 899px) { .years { flex-basis: 100%; } } /* a row of their own, so the search box isn't squeezed */
     .years input[type="number"] { width: 5.5em; }
     .years label.undated-choice { font-size: 0.88rem; }
     .years label.undated-choice:has(input:disabled) { opacity: 0.6; }
@@ -39,6 +52,40 @@
       background: var(--accent); color: #fff; cursor: pointer;
     }
     a { color: var(--accent); }
+
+    /* ---------- The start page (before any search) ----------
+       The script puts class="start" on <body> until a search runs. */
+    body:not(.start) .start-only { display: none; }
+    .archives { margin-top: 56px; }
+    .archives h2 { margin: 0 0 16px; font-size: 1.25rem; }
+    .archives ul { display: grid; gap: 20px 32px; margin: 0; padding: 0; list-style: none; }
+    .archives li { padding-top: 12px; border-top: 2px solid var(--accent); }
+    .archives a { font-weight: 600; }
+    .archives p { margin: 4px 0 0; color: var(--muted); font-size: 0.95rem; }
+    body.start footer { margin-top: 48px; }
+    @media (min-width: 600px) {
+      .archives ul { grid-template-columns: 1fr 1fr; }
+      body.start main { padding-top: 56px; }
+      body.start h1 { font-size: 2.75rem; }
+      body.start .tagline { margin-bottom: 32px; font-size: 1.15rem; }
+      body.start form { gap: 14px 10px; }
+      body.start input[type="search"] { padding: 15px 16px; font-size: 1.2rem; }
+      body.start form button { padding: 15px 28px; font-size: 1.1rem; }
+      body.start .years { flex-basis: 100%; } /* the years get a row of their own */
+    }
+    @media (min-width: 1100px) {
+      body.start main { max-width: 960px; }
+    }
+    @media (max-width: 599px) {
+      main { padding-top: 24px; }
+      .tagline { margin: 10px 0 20px; }
+      .archives { margin-top: 40px; }
+      body:not(.start) .topbar { gap: 0 12px; margin-bottom: 8px; }
+      #results-area { margin-top: 14px; }
+    }
+    @media (max-width: 360px) { /* the smallest phones: keep From and To on one line */
+      .years input[type="number"] { width: 3.4em; padding: 10px 8px; }
+    }
 
     /* ---------- Keyboard and screen-reader helpers ---------- */
     /* A clear outline on whatever the keyboard is on (Tab key). */
@@ -52,22 +99,28 @@
     }
     /* "Skip to results": hidden until the Tab key reaches it. */
     .skip-link { position: absolute; left: 16px; top: -100px; z-index: 100; padding: 8px 12px;
-      background: var(--card); border: 2px solid var(--accent); border-radius: 6px; font-family: system-ui, sans-serif; }
+      background: var(--card); border: 2px solid var(--accent); border-radius: 6px; font-family: var(--sans); }
     .skip-link:focus { top: 12px; }
 
-    #status { margin: 20px 0 8px; color: var(--muted); }
+    #status { margin: 0 0 6px; color: var(--muted); }
+    #status strong { color: var(--text); font-weight: 600; }
     #status .waiting { white-space: nowrap; }
     /* An archive that answered late: its note, then an "add them" button. */
     .late-results p {
-      margin: 0 0 12px; padding: 10px 12px; font: 0.9rem/1.45 system-ui, sans-serif;
+      margin: 0 0 12px; padding: 10px 12px; font: 0.9rem/1.45 var(--sans);
       background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px;
     }
-    .late-results button { padding: 8px 14px; font: 600 0.92rem system-ui, sans-serif; }
-    .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 system-ui, sans-serif; color: var(--muted); }
-    .search-notes p:last-child { margin-bottom: 14px; }
+    .late-results button { padding: 8px 14px; font: 600 0.92rem var(--sans); }
+    /* The books-and-newspapers button is an offer, not news, so it's quieter. */
+    #books-box p { padding: 0; background: none; border: 0; color: var(--muted); }
+    #books-box button { margin: 0 6px 4px 0; padding: 8px 12px; font-size: 0.86rem; color: var(--accent); background: var(--card); border: 1px solid var(--accent); }
+    .search-notes { margin-bottom: 12px; font-size: 0.88rem; color: var(--muted); }
+    .search-notes p { margin: 0 0 4px; }
+    .search-notes details p { margin: 6px 0; }
+    .search-notes summary { width: fit-content; padding: 4px 0; color: var(--accent); cursor: pointer; }
     .search-notes .see-all a { white-space: nowrap; }
     /* "Also try: ..." searches, written like links. */
-    .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 system-ui, sans-serif; color: var(--muted); overflow-wrap: anywhere; }
+    .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
     .suggestions button { padding: 0; font: inherit; text-align: left; background: none; color: var(--muted); }
     .suggestions button .words { color: var(--accent); text-decoration: underline; }
     /* Phones: one suggestion per line, so none of the dots dangle. */
@@ -75,11 +128,12 @@
       .suggestions button { display: block; padding: 3px 0; }
       .suggestions .dot { display: none; }
     }
-    #results-area:focus { outline: none; }
-    .result {
-      display: flex; gap: 16px; padding: 16px; margin-bottom: 12px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-    }
+    #results-area { margin-top: 20px; }
+    #results-area:focus, #list:focus { outline: none; }
+    /* The records: one sheet, with a line between records. */
+    #results:not(:empty) { background: var(--card); border: 1px solid var(--border); border-radius: 6px; }
+    .result { display: flex; gap: 16px; padding: 18px 16px; border-bottom: 1px solid var(--border); }
+    #results > :last-child { border-bottom: 0; }
     .thumb {
       width: 96px; height: 96px; flex-shrink: 0; object-fit: cover;
       background: #eee; border-radius: 4px;
@@ -89,13 +143,15 @@
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
     .badge {
-      display: inline-block; margin-bottom: 6px; padding: 2px 8px;
-      font: 600 0.72rem/1.4 system-ui, sans-serif; letter-spacing: 0.03em; text-transform: uppercase;
-      color: var(--accent); background: #f3e9e1; border-radius: 999px;
+      padding: 1px 8px; font-size: 0.82rem;
+      color: var(--accent); background: #f3e9e1; border-radius: 4px;
     }
     .similar { margin-top: 6px; font-size: 0.9rem; }
-    .result h2 { margin: 0 0 6px; font-size: 1.1rem; }
-    .result h2 a { color: var(--accent); }
+    .result h2 { margin: 0 0 6px; font-size: 1.12rem; line-height: 1.35; }
+    .result h2 a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 0 6px; }
+    .when .date { font-weight: 600; }
+    .when .unknown { font-weight: 400; color: var(--muted); }
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     .from-line { color: var(--text); }
     .folder-note { font-style: italic; }
@@ -106,27 +162,35 @@
        The button under a group's last shown card, the cards it opens, and the
        second "Show fewer" button after them. */
     button.action.fold-toggle {
-      display: block; margin: -4px 0 12px; padding: 8px 14px; border-radius: 6px;
-      text-align: left; overflow-wrap: anywhere; background: var(--card);
+      display: block; width: 100%; padding: 11px 16px; font-weight: 600;
+      border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+      text-align: left; overflow-wrap: anywhere;
     }
-    .folded { padding-left: 10px; border-left: 3px solid var(--border); }
+    button.action.fold-toggle:hover { text-decoration: underline; }
+    button.action.fold-toggle:focus-visible { outline-offset: -3px; } /* keep the outline on the sheet */
+    .folded { border-left: 4px solid var(--border); }
+    .folded[hidden] { display: none; }
 
     /* ---------- Save and Cite ---------- */
     .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .top-links { display: flex; align-items: center; gap: 14px; margin: 4px 0; font: 0.9rem system-ui, sans-serif; }
+    .top-links { display: flex; align-items: center; gap: 14px; margin: 4px 0; font: 0.9rem var(--sans); }
     /* Narrow phones: a smaller picture leaves more room for the title. */
     @media (max-width: 420px) {
       .result { gap: 12px; padding: 14px 12px; }
       .thumb { width: 64px; height: 64px; }
     }
+    /* Wider screens: records without a picture keep their text in line with the rest. */
+    @media (min-width: 600px) {
+      .result:not(:has(> .thumb)) { padding-left: 128px; } /* 16 + the 96px picture + 16 */
+    }
     button#saved-button {
-      padding: 6px 12px; font: 600 0.9rem system-ui, sans-serif;
+      padding: 6px 12px; font: 600 0.9rem var(--sans);
       color: var(--accent); background: var(--card); border: 1px solid var(--border); border-radius: 999px;
     }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     button.action {
-      padding: 3px 10px; font: 0.82rem/1.4 system-ui, sans-serif;
-      color: var(--accent); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 12px; font: 0.85rem/1.4 var(--sans);
+      color: var(--accent); background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
     }
     button.action:hover, button.action:focus-visible { border-color: var(--accent); }
     button.action[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
@@ -136,22 +200,40 @@
     }
     .citation[hidden] { display: none; }
     .citation p { margin: 0 0 8px; }
-    .citation .note, .saved-note { font: 0.78rem system-ui, sans-serif; color: var(--muted); }
+    .citation .action { margin-bottom: 8px; }
+    .citation .note, .saved-note { margin: 0; font: 0.85rem/1.45 var(--sans); color: var(--muted); }
+    /* The saved-sources window: heading and buttons stay put, the list scrolls. */
     dialog#saved-dialog {
-      width: calc(100% - 32px); max-width: 720px; padding: 0;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
+      box-sizing: border-box; width: calc(100% - 24px); max-width: 760px; max-height: calc(100vh - 32px); padding: 0;
+      border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text);
     }
+    dialog#saved-dialog[open] { display: flex; flex-direction: column; }
     dialog#saved-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
-    .saved-head, .saved-foot { padding: 14px 18px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .saved-head, .saved-foot { flex: none; padding: 14px 20px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .saved-head { justify-content: space-between; border-bottom: 1px solid var(--border); }
-    .saved-head h2 { margin: 0; font-size: 1.2rem; }
-    .saved-foot { border-top: 1px solid var(--border); }
-    .saved-body { padding: 4px 18px; max-height: 55vh; overflow-y: auto; }
-    .saved-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .saved-head h2 { margin: 0; font-size: 1.3rem; }
+    .saved-foot { border-top: 1px solid var(--border); background: var(--bg); }
+    .saved-foot #remove-all { margin-left: auto; } /* away from the buttons that keep things */
+    .saved-foot .saved-note { flex-basis: 100%; margin-top: 4px; }
+    .saved-body { flex: 1 1 auto; min-height: 90px; padding: 4px 20px; overflow-y: auto; }
+    .saved-body > .saved-note { padding: 14px 0; }
+    .saved-item { display: flex; gap: 16px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--border); }
     .saved-item:last-child { border-bottom: 0; }
-    .saved-item p { flex: 1; margin: 0; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
-    .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem system-ui, sans-serif; }
-    button.quiet { color: var(--accent); background: var(--bg); border: 1px solid var(--border); }
+    /* Set like a bibliography: every line after the first is indented. */
+    .saved-item p { flex: 1; min-width: 0; margin: 0; padding-left: 1.6em; text-indent: -1.6em; font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
+    .saved-foot button, .saved-head button { padding: 7px 12px; font: 0.9rem var(--sans); }
+    button.quiet { color: var(--accent); background: var(--card); border: 1px solid var(--border); }
+    button.quiet:hover:enabled { border-color: var(--accent); }
+    button:disabled { cursor: default; }
+    .saved-foot button:disabled { opacity: 0.5; }
+    @media (max-width: 599px) { /* phones: more room for the list */
+      .saved-head, .saved-foot { padding: 10px 14px; }
+      .saved-body { padding: 0 14px; }
+      .saved-foot button { padding: 6px 10px; font-size: 0.85rem; }
+      .saved-foot #remove-all { margin-left: 0; }
+      .saved-item { flex-direction: column; gap: 8px; }
+      .saved-item p { flex: none; width: 100%; box-sizing: border-box; }
+    }
 
     /* ---------- Result details ----------
        Two ways to show them, so they never cover another result:
@@ -160,19 +242,11 @@
          pushing the cards below it down. */
     .result { flex-wrap: wrap; }
     .result .text { flex: 1 1 0; } /* "0" so the text never wraps under the picture */
-    #cards-hint { margin: 0 0 10px; font: 0.85rem system-ui, sans-serif; color: var(--muted); }
-    .result .date-raw { border-bottom: 1px dotted var(--muted); cursor: help; }
-    /* The "Details ▾" button on the right side of each card. */
-    button.details-toggle {
-      flex: 0 0 auto; align-self: center; display: flex; flex-direction: column; align-items: center;
-      gap: 2px; min-width: 44px; min-height: 44px; padding: 6px 4px; margin: -6px -6px -6px 0;
-      background: transparent; color: var(--accent); border-radius: 6px;
-      font: 600 0.7rem system-ui, sans-serif; letter-spacing: 0.02em;
-    }
-    button.details-toggle .chevron { font-size: 1.1rem; line-height: 1; transition: transform 0.15s; }
-    .result:hover button.details-toggle, button.details-toggle:focus-visible { background: #f3e9e1; }
-    .result.open button.details-toggle .chevron { transform: rotate(180deg); }
-    .result.open { border-color: var(--accent); }
+    .result .date-raw { text-decoration: underline dotted var(--muted) 1px; text-underline-offset: 4px; cursor: help; }
+    button.details-toggle .chevron { display: inline-block; transition: transform 0.15s; }
+    button.details-toggle[aria-expanded="true"] { border-color: var(--accent); }
+    button.details-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+    .result.open { box-shadow: inset 4px 0 0 var(--accent); } /* the record whose details are showing */
     /* Inside the card: takes a full row of its own under the card's text. */
     .result > .details {
       flex: 1 1 100%; min-width: 0; padding-top: 12px; border-top: 1px dashed var(--border);
@@ -185,18 +259,22 @@
     #side-details { display: none; }
     .side-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
     .side-head h2 {
-      margin: 0; font: 600 0.75rem system-ui, sans-serif; letter-spacing: 0.04em;
-      text-transform: uppercase; color: var(--muted);
+      margin: 0; font-size: 1.05rem;
     }
-    .side-title { margin: 0 0 10px; font-weight: bold; overflow-wrap: anywhere; }
-    .side-empty { margin: 0; color: var(--muted); font: 0.88rem/1.45 system-ui, sans-serif; }
+    .side-title { margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
+    .side-empty { margin: 0; color: var(--muted); font: 0.88rem/1.45 var(--sans); }
+    /* Filters in a column on the left; with a mouse and room, details on the right. */
+    @media (min-width: 900px) {
+      body:not(.start) main { max-width: 1000px; }
+      .layout.with-side .columns { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; align-items: start; }
+    }
     @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
-      main { max-width: 1160px; }
-      .layout.with-side { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+      body:not(.start) main { max-width: 1280px; }
+      .layout.with-side .columns { grid-template-columns: 200px minmax(0, 1fr) minmax(280px, 330px); gap: 24px; }
       .layout.with-side #side-details {
         display: block; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto;
-        margin-top: 20px; padding: 14px 16px; background: var(--card);
-        border: 1px solid var(--border); border-radius: 8px;
+        box-sizing: border-box; padding: 14px 16px; background: var(--card);
+        border: 1px solid var(--border); border-radius: 6px;
       }
       .layout.with-side #side-details.showing { border-color: var(--accent); }
     }
@@ -207,52 +285,73 @@
     .details .subjects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
     .details .subjects .label { color: var(--muted); font-size: 0.88rem; }
     button.subject {
-      padding: 2px 9px; font: 0.82rem/1.4 system-ui, sans-serif; color: var(--accent);
-      background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+      padding: 2px 9px; font: 0.82rem/1.4 var(--sans); color: var(--accent);
+      background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
     }
     button.subject:hover, button.subject:focus-visible { border-color: var(--accent); }
 
-    /* ---------- Overview panel: counts that double as filters ---------- */
-    .overview {
-      margin: 0 0 16px; padding: 12px 16px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-      font-family: system-ui, sans-serif;
-    }
-    .overview summary { cursor: pointer; font-weight: 600; color: var(--text); padding: 4px 0; }
-    .overview .hint { margin: 4px 0 12px; font-size: 0.85rem; color: var(--muted); }
+    /* ---------- Filters: counts you can click ---------- */
+    .overview { margin: 0 0 20px; }
+    .overview summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+    .overview .hint { margin: 4px 0 14px; font-size: 0.85rem; color: var(--muted); }
     .facet .hint { margin: 6px 0 0; }
-    .facet { margin-bottom: 14px; }
-    .facet h3 {
-      margin: 0 0 6px; font-size: 0.75rem; font-weight: 600;
-      letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
-    }
+    .facet { margin-bottom: 18px; }
+    .facet h3 { margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     button.chip {
-      padding: 4px 10px; font: 0.9rem/1.3 system-ui, sans-serif;
-      color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+      padding: 5px 10px; font: 0.9rem/1.3 var(--sans); text-align: left; overflow-wrap: anywhere;
+      color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 6px;
     }
-    button.chip .count { margin-left: 4px; color: var(--muted); }
+    button.chip:hover { border-color: var(--accent); }
+    button.chip .count { margin-left: 6px; color: var(--muted); }
+    /* Chosen: solid brown and a check mark (which screen readers skip: they hear "pressed"). */
     button.chip[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+    button.chip[aria-pressed="true"]::before { content: "✓ "; content: "✓ " / ""; }
     button.chip[aria-pressed="true"] .count { color: #f3e9e1; }
+    #clear-box:not(:empty) { margin: 0 0 8px; }
     button.clear {
-      padding: 0; background: none; color: var(--accent); text-decoration: underline;
-      font: 0.9rem system-ui, sans-serif;
+      padding: 4px 0; background: none; color: var(--accent); text-decoration: underline;
+      font: 600 0.9rem var(--sans);
+    }
+    /* In their own column: one filter per line, counts lined up on the right. */
+    @media (min-width: 900px) {
+      .overview summary { padding-top: 0; }
+      .facet .chips { flex-direction: column; gap: 2px; margin: 0 -9px; }
+      .facet button.chip { display: flex; padding: 5px 8px; background: none; border-color: transparent; }
+      .facet button.chip:hover { border-color: var(--accent); }
+      .facet button.chip[aria-pressed="true"] { background: var(--accent); }
+      .facet button.chip::before { white-space: pre; }
+      .facet button.chip .count { margin-left: auto; padding-left: 8px; }
+    }
+    /* Fingers need bigger targets than a mouse. */
+    @media (pointer: coarse) {
+      button.chip, button.action, button.subject, button.clear, button.quiet, .saved-foot button { min-height: 40px; }
+      .overview summary, .search-notes summary { padding: 10px 0; }
     }
 
-    /* Decade chart: one bar per decade, bars grow up from one baseline. */
-    .decade-caption { margin: 0 0 6px; font-size: 0.85rem; color: var(--muted); }
+    /* ---------- The timeline ----------
+       One bar per decade, growing up from one baseline. */
+    #timeline { margin: 0 0 24px; }
+    .decade-bars { height: 72px; }
+    @media (max-width: 599px) {
+      #timeline { margin-bottom: 8px; }
+      .overview { margin-bottom: 8px; }
+      .decade-bars { height: 56px; }
+    }
+    #timeline h2 { margin: 0; font-size: 1.12rem; }
+    #timeline .chips { margin-top: 8px; }
+    .decade-caption { margin: 2px 0 10px; font-size: 0.88rem; color: var(--muted); }
     .decade-chart { position: relative; }
     .decade-bars {
-      display: flex; align-items: stretch; gap: 2px; height: 96px;
-      border-bottom: 1px solid var(--border); /* the baseline: a hairline */
+      display: flex; align-items: stretch; gap: 3px;
+      border-bottom: 2px solid var(--text); /* the baseline */
     }
     button.decade {
-      flex: 1 1 0; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0;
+      flex: 1 1 0; min-width: 0; max-width: 90px; height: 100%; padding: 0; border: 0; border-radius: 0;
       background: transparent; display: flex; align-items: flex-end; justify-content: center;
     }
     .decade .fill {
-      width: 100%; max-width: 24px;           /* bars never thicker than 24px */
-      border-radius: 4px 4px 0 0;             /* rounded top, square at the baseline */
+      width: 100%; border-radius: 2px 2px 0 0; /* rounded top, square at the baseline */
       background: var(--accent);
     }
     .decade.empty .fill { background: transparent; }
@@ -260,10 +359,12 @@
     .decade-chart.has-selection .decade[aria-pressed="true"] .fill { background: var(--accent); }
     button.decade:hover .fill, button.decade:focus-visible .fill { filter: brightness(1.25); }
     button.decade:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .decade-axis { display: flex; gap: 2px; margin-top: 4px; font-size: 0.75rem; color: var(--muted); }
-    .decade-axis span { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
+    .decade-axis { display: flex; gap: 3px; min-height: 1.3em; margin-top: 4px; font-size: 0.8rem; color: var(--muted); }
+    /* Flex centering lets a label wider than its bar spill evenly to both sides. */
+    .decade-axis span { flex: 1 1 0; min-width: 0; max-width: 90px; display: flex; justify-content: center; white-space: nowrap; }
+    .decade-axis .chosen { color: var(--accent); font-weight: 600; }
     .decade-tip {
-      position: absolute; bottom: 104px; transform: translateX(-50%); pointer-events: none;
+      position: absolute; bottom: calc(100% + 2px); transform: translateX(-50%); pointer-events: none;
       padding: 4px 8px; background: var(--text); color: #fff; border-radius: 4px;
       font-size: 0.8rem; white-space: nowrap;
     }
@@ -271,11 +372,11 @@
     .decade-tip .label { color: #ccc; margin-left: 4px; }
   </style>
 </head>
-<body>
-  <a class="skip-link" href="#results-area">Skip to results</a>
+<body class="start">
+  <a class="skip-link" href="#list">Skip to results</a>
   <main>
     <div class="topbar">
-      <h1>Unified Archives</h1>
+      <h1><a href="/">Unified Archives</a></h1>
       <div class="top-links">
         <a href="/about.html">About this site</a>
         <button type="button" id="saved-button" aria-haspopup="dialog">★ Saved (0)</button>
@@ -285,7 +386,8 @@
 
     <form id="search-form" role="search">
       <label for="query" class="visually-hidden">Search words</label>
-      <input type="search" id="query" name="q" placeholder="Try: volador, suffrage, Gold Rush letters" required>
+      <input type="search" id="query" name="q" placeholder="Person, place or event" required>
+      <button type="submit">Search</button>
       <div class="years">
         <label>From <input type="number" id="from" min="1000" max="2100" placeholder="year"></label>
         <label>To <input type="number" id="to" min="1000" max="2100" placeholder="year"></label>
@@ -293,37 +395,67 @@
           <input type="checkbox" id="undated" disabled> Include undated results
         </label>
       </div>
-      <button type="submit">Search</button>
     </form>
 
+    <!-- Start page only: hidden once a search runs. -->
+    <section class="archives start-only" aria-labelledby="archives-title">
+      <h2 id="archives-title">One search, four archives</h2>
+      <ul>
+        <li>
+          <a href="https://dp.la">Digital Public Library of America</a>
+          <p>Libraries, archives, museums and historical societies across the United States.</p>
+        </li>
+        <li>
+          <a href="https://www.loc.gov">Library of Congress</a>
+          <p>Photographs, manuscripts, maps, newspapers and books from the U.S. national library.</p>
+        </li>
+        <li>
+          <a href="https://www.europeana.eu">Europeana</a>
+          <p>Digitized collections from cultural institutions across Europe.</p>
+        </li>
+        <li>
+          <a href="https://www.archives.gov">National Archives and Records Administration</a>
+          <p>Records of the U.S. federal government, including Congress, the courts and presidential libraries.</p>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Results: the timeline across the top, then (on wide screens) three
+         columns: filters, the list of records, and a record's details. -->
     <div class="layout" id="layout">
       <div id="results-area" tabindex="-1">
-        <!-- role="status": screen readers announce changes here without moving focus. -->
-        <p id="status" role="status" aria-live="polite"></p>
-        <!-- An archive that didn't answer in time: a note, later an "add them"
-             button. Also role="status", so the change is read out politely. -->
-        <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
-        <!-- The button to search the Library's books and newspapers, then how that's going. -->
-        <div class="late-results" id="books-box" role="status" aria-live="polite"></div>
         <!-- Other words for this search (see suggestions.js). -->
         <p class="suggestions" id="suggestions" hidden></p>
-        <div class="search-notes" id="search-notes"></div>
-        <details class="overview" id="overview" hidden>
-          <summary id="overview-title">Narrow these results</summary>
-          <p class="hint" id="overview-hint"></p>
-          <div id="facets"></div>
-        </details>
-        <p id="cards-hint" hidden></p>
-        <div id="results"></div>
-      </div>
-      <!-- Wide screens with a mouse: a result's details appear here, beside the list. -->
-      <aside id="side-details" tabindex="-1" aria-labelledby="side-heading" hidden>
-        <div class="side-head">
-          <h2 id="side-heading">Details</h2>
-          <button type="button" class="action" id="side-close" hidden>Close</button>
+        <!-- The decade chart, which is also a filter. -->
+        <section id="timeline" aria-labelledby="timeline-title" hidden></section>
+        <div class="columns">
+          <details class="overview" id="overview" hidden>
+            <summary id="overview-title">Narrow these results</summary>
+            <p class="hint" id="overview-hint"></p>
+            <div id="facets"></div>
+          </details>
+          <div id="list" tabindex="-1">
+            <!-- role="status": screen readers announce changes here without moving focus. -->
+            <p id="status" role="status" aria-live="polite"></p>
+            <div id="clear-box"></div><!-- "Clear all filters", when any are on -->
+            <!-- An archive that didn't answer in time: a note, later an "add them"
+                 button. Also role="status", so the change is read out politely. -->
+            <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
+            <div class="search-notes" id="search-notes"></div>
+            <!-- The button to search the Library's books and newspapers, then how that's going. -->
+            <div class="late-results" id="books-box" role="status" aria-live="polite"></div>
+            <div id="results"></div>
+          </div>
+          <!-- Wide screens with a mouse: a result's details appear here, beside the list. -->
+          <aside id="side-details" tabindex="-1" aria-labelledby="side-heading" hidden>
+            <div class="side-head">
+              <h2 id="side-heading">Details</h2>
+              <button type="button" class="action" id="side-close" hidden>Close</button>
+            </div>
+            <div id="side-body"></div>
+          </aside>
         </div>
-        <div id="side-body"></div>
-      </aside>
+      </div>
     </div>
 
     <!-- The saved-sources window, opened by the "★ Saved" button. -->
@@ -390,16 +522,27 @@
     const resultsBox = document.getElementById("results");
     const overview = document.getElementById("overview");
 
+    // Wide enough for the filters to have their own column (matches the CSS).
+    const WIDE = window.matchMedia("(min-width: 900px)");
+    WIDE.addEventListener("change", () => {
+      overview.open = WIDE.matches;
+      if (allResults.length) drawOverview(); // the timeline has room for more or fewer labels
+    });
+
+    // Everything that only makes sense when there are results.
+    function showPanels(on) {
+      overview.hidden = !on;
+      document.getElementById("timeline").hidden = !on;
+      document.getElementById("clear-box").textContent = "";
+      showSidePanel(on);
+    }
+
     // The latest search's results and the status text that goes with them.
     // Filtering only hides and shows these; it never searches again.
     let allResults = [];
-    let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped. Matches: 1,889 in DPLA, ..."
+    let summaryText = ""; // e.g. " from 1910 to 1920, with similar items grouped."
     let noteText = "";
     let lastQuery = ""; // the words to highlight in descriptions
-
-    // Can this device hover (a mouse or trackpad)? Phones and tablets can't,
-    // so there the Details button is the only way to open a card's details.
-    const CAN_HOVER = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
     // ---------- Searching ----------
 
@@ -465,6 +608,7 @@
 
     // Back to the empty starting page (e.g. Back to before the first search).
     function clearPage() {
+      document.body.classList.add("start"); // shows the start page's archive list
       shownSearch = "";
       searchNumber += 1; // ignore any search still on its way
       runningSearch = null;
@@ -479,14 +623,13 @@
       statusLine.textContent = "";
       searchNotes.textContent = "";
       resultsBox.textContent = "";
-      overview.hidden = true;
-      document.getElementById("cards-hint").hidden = true;
-      showSidePanel(false);
+      showPanels(false);
       showCredits(null);
       document.title = "Unified Archives";
     }
 
     async function runSearch(params) {
+      document.body.classList.remove("start");
       const myNumber = ++searchNumber;
       if (searchController) searchController.abort(); // cancel the older search's request
       searchController = new AbortController();
@@ -500,10 +643,8 @@
       showSuggestions([]);
       searchNotes.textContent = "";
       resultsBox.textContent = "";
-      overview.hidden = true;
-      document.getElementById("cards-hint").hidden = true;
       closeDetails();
-      showSidePanel(false);
+      showPanels(false);
       allResults = [];
       clearFilters();
       openedCollections.clear(); // a new search starts with everything folded
@@ -551,31 +692,27 @@
       const problems = (data.problems || []).filter((problem) => !lateMessages.has(problem));
       const notes = [...(data.notes || []), ...problems];
       noteText = notes.length ? " Note: " + notes.join(" ") : "";
-      showSearchNotes(query, Boolean(from || to), asked, data.period);
+      const nothingFound = !data.results || data.results.length === 0;
+      showSearchNotes(query, Boolean(from || to), asked, data.period, countText, nothingFound);
       showSuggestions(data.suggestions || [], params);
 
-      if (!data.results || data.results.length === 0) {
+      if (nothingFound) {
         allResults = [];
         resultsBox.textContent = "";
-        overview.hidden = true;
-        document.getElementById("cards-hint").hidden = true;
-        showSidePanel(false);
+        showPanels(false);
         statusLine.textContent = `No results found${rangeText}.` + noteText;
         return;
       }
       allResults = data.results;
       lastQuery = query;
-      summaryText = `${rangeText}, with similar items grouped.` + (countText ? ` Matches: ${countText}.` : "");
-      document.getElementById("cards-hint").hidden = false;
-      showTip();
+      summaryText = `${rangeText}, with similar items grouped.`;
       if (keepFilters) {
         dropFiltersWithNoResults();
       } else {
-        // Open the panel on wide screens; on phones it starts folded so results come first.
-        overview.open = window.innerWidth >= 600;
+        // Open where the filters have their own column; otherwise folded, so results come first.
+        overview.open = WIDE.matches;
       }
-      overview.hidden = false;
-      showSidePanel(true);
+      showPanels(true);
       showResults();
     }
 
@@ -879,19 +1016,31 @@
     // ---------- Notes under the status line ----------
     // Honest about what the list is (the best of each archive's top 50),
     // links to see everything on the archives' own sites, and the period
-    // the ranking leaned toward.
-    function showSearchNotes(query, hasDates, asked, period) {
+    // the ranking leaned toward. The limit always shows; the rest folds under
+    // "About this list" (opened when nothing was found, since the links help then).
+    function showSearchNotes(query, hasDates, asked, period, countText, nothingFound) {
+      const wasOpen = Boolean(searchNotes.querySelector("details")?.open); // when late results redraw it
       searchNotes.textContent = "";
+      const limits = document.createElement("p");
+      limits.textContent = "The best matches from up to 50 results per archive, not everything the archives hold.";
+      const more = document.createElement("details");
+      more.open = nothingFound || wasOpen;
+      const summary = document.createElement("summary");
+      summary.textContent = "About this list";
+      more.appendChild(summary);
+      if (!nothingFound) searchNotes.append(limits);
+      searchNotes.append(more);
       const addNote = () => {
         const p = document.createElement("p");
-        searchNotes.appendChild(p);
+        more.appendChild(p);
         return p;
       };
 
-      const limits = addNote();
-      limits.textContent =
-        "This list holds the best matches from up to 50 results per archive, not everything the archives hold." +
-        (hasDates ? " With a date range, the site checks up to 2,000 DPLA matches and up to 500 Europeana matches for dates that fit." : "");
+      if (countText) addNote().textContent = `Matches: ${countText}.`;
+      if (hasDates) {
+        addNote().textContent =
+          "With a date range, the site checks up to 2,000 DPLA matches and up to 500 Europeana matches for dates that fit.";
+      }
 
       const archives = ARCHIVES.filter((a) => asked.includes(a.name));
       if (archives.length) {
@@ -1045,7 +1194,7 @@
       showResults();
       // The panel was redrawn, so put the keyboard back on the same button.
       const key = `${group}:${value}`;
-      const again = [...document.getElementById("facets").querySelectorAll("button")]
+      const again = ["timeline", "facets"].flatMap((id) => [...document.getElementById(id).querySelectorAll("button")])
         .find((b) => b.filterKey === key && !b.disabled);
       (again || document.getElementById("overview-title")).focus({ preventScroll: true });
     }
@@ -1205,10 +1354,12 @@
         if (group) resultsBox.append(...makeFold(group, ++folds, updateNote));
       }
 
-      statusLine.textContent = anyFilter()
+      const howMany = document.createElement("strong");
+      howMany.textContent = anyFilter()
         ? `Showing ${shown.length} of ${allResults.length} results`
         : `Showing ${allResults.length} results`;
-      statusLine.append(foldedNote, summaryText + noteText);
+      statusLine.textContent = "";
+      statusLine.append(howMany, foldedNote, summaryText + noteText);
       drawOverview();
     }
 
@@ -1224,6 +1375,9 @@
     }
 
     function drawOverview() {
+      const timeline = document.getElementById("timeline");
+      timeline.innerHTML = "";
+      timeline.appendChild(decadeGroup());
       const facets = document.getElementById("facets");
       facets.innerHTML = "";
       document.getElementById("overview-hint").textContent =
@@ -1231,7 +1385,6 @@
 
       const byCount = (counts) => [...counts.entries()].sort((a, b) => b[1] - a[1]);
       facets.appendChild(chipGroup("Type of material", "type", byCount(countBy("type", (i) => [typeOf(i)]))));
-      facets.appendChild(decadeGroup());
       const sourceOrder = ["DPLA", "Library of Congress", "Europeana", "National Archives"];
       const sources = [...countBy("source", (i) => [i.source]).entries()]
         .sort((a, b) => sourceOrder.indexOf(a[0]) - sourceOrder.indexOf(b[0]));
@@ -1242,6 +1395,9 @@
       facets.appendChild(chipGroup("Language", "language", notStatedLast(byCount(countBy("language", languagesOf)))));
       if (allResults.some((item) => item.isFolder)) facets.appendChild(folderGroup());
 
+      // Beside the count, so it's in view even when the filters are folded.
+      const clearBox = document.getElementById("clear-box");
+      clearBox.innerHTML = "";
       if (anyFilter()) {
         const clear = document.createElement("button");
         clear.type = "button";
@@ -1252,7 +1408,7 @@
           showResults();
           document.getElementById("overview-title").focus({ preventScroll: true }); // this button is gone
         });
-        facets.appendChild(clear);
+        clearBox.appendChild(clear);
       }
     }
 
@@ -1313,7 +1469,11 @@
     // The decade chart: one bar per decade from the earliest to the latest,
     // including empty decades so gaps in the record are visible.
     function decadeGroup() {
-      const box = facetBox("Decade, in these results");
+      const box = document.createElement("div");
+      const heading = document.createElement("h2");
+      heading.id = "timeline-title";
+      heading.textContent = "When these results date from";
+      box.appendChild(heading);
       const counts = countBy("decade", (i) => [decadeOf(i)]);
       const undated = counts.get(NO_DATE) || 0;
       const longSpans = counts.get(LONG_SPAN) || 0;
@@ -1336,7 +1496,7 @@
         const caption = document.createElement("p");
         caption.className = "decade-caption";
         // Describes only the results above, not everything in the archives.
-        caption.textContent = `These results by decade, ${first}s–${last}s. Most: ${peakText}.`;
+        caption.textContent = `Most: ${peakText}. Choose a decade to filter.`;
         box.appendChild(caption);
 
         const chart = document.createElement("div");
@@ -1351,7 +1511,22 @@
 
         const all = [];
         for (let d = first; d <= last; d += 10) all.push(d);
-        const labelEvery = Math.ceil(all.length / 6); // at most about 6 labels, so they never collide
+        // At most about 6 labels on phones and 14 on wide screens, so they never collide.
+        const labelEvery = Math.ceil(all.length / (WIDE.matches ? 14 : 6));
+        const isChosen = (d) => filters.decade.has(String(d));
+        const chosenAt = all.flatMap((d, i) => (isChosen(d) ? [i] : []));
+        let lastChosenLabel = -Infinity;
+        // A chosen decade gets a check mark and its name; its neighbors' labels make way.
+        const labelFor = (d, i) => {
+          if (isChosen(d)) {
+            if (i - lastChosenLabel < labelEvery) return "✓";
+            lastChosenLabel = i;
+            return `✓ ${d}s`;
+          }
+          if (chosenAt.some((c) => Math.abs(c - i) < labelEvery)) return "";
+          const end = all.length - 1;
+          return i === end || (i % labelEvery === 0 && end - i >= labelEvery) ? `${d}s` : "";
+        };
 
         all.forEach((d, i) => {
           const n = counts.get(String(d)) || 0;
@@ -1387,7 +1562,8 @@
           bars.appendChild(bar);
 
           const tick = document.createElement("span");
-          tick.textContent = i % labelEvery === 0 || i === all.length - 1 ? `${d}s` : "";
+          tick.textContent = labelFor(d, i);
+          if (isChosen(d)) tick.className = "chosen";
           axis.appendChild(tick);
         });
 
@@ -1400,7 +1576,6 @@
       if (longSpans || undated) {
         const row = document.createElement("div");
         row.className = "chips";
-        row.style.marginTop = "8px";
         if (longSpans) {
           const spans = chip("decade", LONG_SPAN, longSpans);
           spans.title = `Dated across more than ${LONG_SPAN_YEARS} years, like a whole collection or a century`;
@@ -1430,13 +1605,6 @@
 
       const text = document.createElement("div");
       text.className = "text";
-
-      if (item.type) {
-        const badge = document.createElement("span");
-        badge.className = "badge";
-        badge.textContent = item.type;
-        text.appendChild(badge);
-      }
 
       const heading = document.createElement("h2");
       if (item.link) {
@@ -1471,8 +1639,9 @@
         text.appendChild(note);
       }
 
-      text.appendChild(makeDateLine(item));
+      text.appendChild(makeDateLine(item)); // with the type of material beside it
       addMeta(text, "Held by", item.institution || "Unknown");
+      addMeta(text, "Found via", item.source);
 
       if (item.rights) {
         const p = document.createElement("p");
@@ -1491,8 +1660,6 @@
         }
         text.appendChild(p);
       }
-
-      addMeta(text, "Found via", item.source);
 
       // "+ 12 similar items from this institution · search this title on DPLA"
       if (item.similarCount > 0) {
@@ -1538,43 +1705,48 @@
 
       card.appendChild(text);
 
-      // The "Details ▾" button. Cards whose record has nothing extra don't get one.
+      // The "Details ▾" button, after Save and Cite. Cards whose record has nothing extra don't get one.
       if (makeDetailsContent(item)) {
         const toggle = document.createElement("button");
         toggle.type = "button";
-        toggle.className = "details-toggle";
+        toggle.className = "action details-toggle";
         toggle.setAttribute("aria-expanded", "false");
         toggle.setAttribute("aria-label", `Details for ${item.title}`);
         const chevron = document.createElement("span");
         chevron.className = "chevron";
         chevron.setAttribute("aria-hidden", "true");
         chevron.textContent = "▾";
-        toggle.append(chevron, "Details");
-        card.appendChild(toggle);
+        toggle.append("Details ", chevron);
+        actions.appendChild(toggle);
         setUpDetails(card, toggle, item);
       }
       return card;
     }
 
-    // "Date: May 1967", tidied like a citation. The date exactly as the
-    // archive wrote it shows when you rest the pointer on it (and in Details).
+    // "May 1967" and the type of material. The date is tidied like a citation;
+    // exactly as the archive wrote it shows when you rest the pointer on it
+    // (and in Details).
     function makeDateLine(item) {
       const p = document.createElement("p");
-      p.className = "meta";
-      p.append("Date: ");
+      p.className = "when";
+      const date = document.createElement("span");
+      date.className = "date";
       if (!item.date || item.undated) {
-        p.append("not stated");
-        return p;
-      }
-      const tidy = tidyDate(item.date);
-      if (tidy === item.date) {
-        p.append(tidy);
+        date.textContent = "Date not stated";
+        date.classList.add("unknown");
       } else {
-        const span = document.createElement("span");
-        span.className = "date-raw";
-        span.textContent = tidy;
-        span.title = `As the archive wrote it: ${item.date}`;
-        p.appendChild(span);
+        date.textContent = tidyDate(item.date);
+        if (date.textContent !== item.date) {
+          date.classList.add("date-raw");
+          date.title = `As the archive wrote it: ${item.date}`;
+        }
+      }
+      p.appendChild(date);
+      if (item.type) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = item.type;
+        p.append(" ", badge);
       }
       return p;
     }
@@ -1830,7 +2002,6 @@
       if (!saved.length) {
         const empty = document.createElement("p");
         empty.className = "saved-note";
-        empty.style.padding = "12px 0";
         empty.textContent = "Nothing saved yet. Click ☆ Save on any result to add it here.";
         list.appendChild(empty);
         return;
@@ -1846,9 +2017,13 @@
         remove.textContent = "Remove";
         remove.setAttribute("aria-label", `Remove ${entry.title}`);
         remove.addEventListener("click", () => {
+          const position = [...list.children].indexOf(row);
           saved = saved.filter((e) => e.key !== entry.key);
           storeSaved();
           drawSavedList();
+          // This button is gone, so put the keyboard on the next one (or on Close).
+          const others = list.querySelectorAll("button");
+          (others[position] || others[position - 1] || document.getElementById("saved-close")).focus();
         });
         row.append(p, remove);
         list.appendChild(row);
@@ -1861,6 +2036,7 @@
       saved = [];
       storeSaved();
       drawSavedList();
+      document.getElementById("saved-close").focus();
     });
 
     // ---------- Exports ----------
@@ -2173,19 +2349,7 @@
     sideClose.addEventListener("click", closeDetailsAndReturn);
 
     // Crossing the width where the side column appears or disappears.
-    SIDE_MODE.addEventListener("change", () => {
-      closeDetails();
-      if (allResults.length) showTip();
-    });
-
-    // One line telling people the details are there, worded for their screen.
-    function showTip() {
-      document.getElementById("cards-hint").textContent = SIDE_MODE.matches
-        ? "Tip: rest your pointer on a result, or click Details ▾, to see its creator, description and subjects in the column on the right."
-        : CAN_HOVER
-          ? "Tip: click Details ▾ on a result to see its creator, description and subjects."
-          : "Tip: tap Details ▾ on a result to see its creator, description and subjects.";
-    }
+    SIDE_MODE.addEventListener("change", closeDetails);
 
     function addMeta(parent, label, value) {
       const p = document.createElement("p");
