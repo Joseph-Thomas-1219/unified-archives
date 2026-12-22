@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
+const { UNITED_STATES, europeanaCountry, dplaCountry } = require("./countries"); // where items are kept
 const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
 const { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, folderLabel } = require("./folders"); // folders, file codes, newspaper pages
 
@@ -382,6 +383,8 @@ function cleanDplaItem(doc) {
     date: tidyDate(date ? date.displayDate || date.begin || null : null),
     type: dplaType(src),
     institution: nameOf(doc.dataProvider) || nameOf(doc.provider),
+    // Where the item is kept, as a list (see countries.js).
+    country: dplaCountry(nameOf(doc.dataProvider) || nameOf(doc.provider)),
     // Calisphere thumbnails need DPLA's original record to be rewritten. If it
     // wasn't downloaded (date searches), the old address stays until
     // fixCalisphereThumbnails has looked those items up.
@@ -746,6 +749,7 @@ function cleanLocItem(r) {
     date: tidyDate(cleanLocDate(first(r.dates)) || r.date || null),
     type: locType(r),
     institution: division ? `Library of Congress, ${titleCase(division)}` : "Library of Congress",
+    country: [UNITED_STATES],
     thumbnail: thumb ? thumb.split("#")[0] : null, // drop the "#h=..&w=.." size note
     rights: rights,
     rightsIsLink: Boolean(safeLink(rights)),
@@ -934,6 +938,7 @@ function cleanEuropeanaItem(item) {
     date: tidyDate(europeanaDate(item)),
     type: looksLikePoster(europeanaSubjects(item)) && /^(TEXT|IMAGE)$/.test(item.type) ? "Poster" : EUROPEANA_TYPES[item.type] || null,
     institution: first(item.dataProvider) || first(item.provider) || null,
+    country: europeanaCountry(item.country),
     thumbnail: safeLink(item.edmPreview),
     rights: rights,
     rightsIsLink: Boolean(safeLink(rights)),
@@ -1155,6 +1160,7 @@ function cleanNaraItem(r) {
     dateNote: dateNote || null,
     type: typeLabel(r.generalRecordsTypes, NARA_TYPES),
     institution: naraInstitution(r),
+    country: [UNITED_STATES],
     thumbnail: naraThumbnail(r.digitalObjects),
     rights,
     rightsIsLink: false,

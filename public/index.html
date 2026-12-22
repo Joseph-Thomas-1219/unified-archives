@@ -202,6 +202,7 @@
     }
     .overview summary { cursor: pointer; font-weight: 600; color: var(--text); padding: 4px 0; }
     .overview .hint { margin: 4px 0 12px; font-size: 0.85rem; color: var(--muted); }
+    .facet .hint { margin: 6px 0 0; }
     .facet { margin-bottom: 14px; }
     .facet h3 {
       margin: 0 0 6px; font-size: 0.75rem; font-weight: 600;
@@ -789,10 +790,11 @@
     }
 
     // ---------- Filters (the overview panel) ----------
-    // Each group (type, decade, archive, language) holds the values clicked.
+    // Each group (type, decade, archive, country, language) holds the values clicked.
     // Within a group, any clicked value matches ("Text" OR "Manuscript");
-    // across groups, all must match ("Text" AND "1910s").
-    const filters = { type: new Set(), decade: new Set(), source: new Set(), language: new Set() };
+    // across groups, all must match ("Text" AND "1910s"). "folders" is a single
+    // on/off switch: holding "hide" means folders are hidden.
+    const filters = { type: new Set(), decade: new Set(), source: new Set(), country: new Set(), language: new Set(), folders: new Set() };
     const NO_DATE = "No date";
     const LONG_SPAN = "Spans many years";
     const NOT_STATED = "Not stated";
@@ -809,6 +811,8 @@
         type: new Set(allResults.map(typeOf)),
         source: new Set(allResults.map((item) => item.source)),
         language: new Set(allResults.flatMap(languagesOf)),
+        country: new Set(allResults.flatMap(countriesOf)),
+        folders: new Set(allResults.some((item) => item.isFolder) ? ["hide"] : []),
         decade: new Set(allResults.map(decadeOf)),
       };
       for (const [group, chosen] of Object.entries(filters)) {
@@ -818,6 +822,9 @@
 
     const typeOf = (item) => item.type || "Unlabeled";
     const languagesOf = (item) => (item.languages && item.languages.length ? item.languages : [NOT_STATED]);
+
+    // The country where the item is kept (not what it is about).
+    const countriesOf = (item) => (item.country && item.country.length ? item.country : [NOT_STATED]);
 
     // The one decade a result counts in, so the chart counts each result once:
     // the decade its date begins ("1914-1918" -> "1910"). Results dated across
@@ -837,6 +844,8 @@
       return (
         check("type", [typeOf(item)]) &&
         check("source", [item.source]) &&
+        check("country", countriesOf(item)) &&
+        (skipGroup === "folders" || !filters.folders.size || !item.isFolder) &&
         check("language", languagesOf(item)) &&
         check("decade", [decadeOf(item)])
       );
@@ -885,10 +894,10 @@
         .sort((a, b) => sourceOrder.indexOf(a[0]) - sourceOrder.indexOf(b[0]));
       facets.appendChild(chipGroup("Archive", "source", sources));
       // "Not stated" goes last; it's the most common for photos.
-      const languages = byCount(countBy("language", languagesOf)).sort(
-        (a, b) => (a[0] === NOT_STATED) - (b[0] === NOT_STATED)
-      );
-      facets.appendChild(chipGroup("Language", "language", languages));
+      const notStatedLast = (entries) => entries.sort((a, b) => (a[0] === NOT_STATED) - (b[0] === NOT_STATED));
+      facets.appendChild(chipGroup("Held in", "country", notStatedLast(byCount(countBy("country", countriesOf)))));
+      facets.appendChild(chipGroup("Language", "language", notStatedLast(byCount(countBy("language", languagesOf)))));
+      if (allResults.some((item) => item.isFolder)) facets.appendChild(folderGroup());
 
       if (anyFilter()) {
         const clear = document.createElement("button");
@@ -919,12 +928,32 @@
       return box;
     }
 
-    function chip(group, value, count) {
+    // The "Hide folders" switch, shown only when the list has folders. Its
+    // count is how many folders the other filters leave for it to hide.
+    function folderGroup() {
+      const box = facetBox("Folders");
+      const row = document.createElement("div");
+      row.className = "chips";
+      const count = allResults.filter((item) => item.isFolder && matches(item, "folders")).length;
+      const button = chip("folders", "hide", count, "Hide folders");
+      button.setAttribute("aria-describedby", "folder-hint");
+      row.appendChild(button);
+      box.appendChild(row);
+      const note = document.createElement("p");
+      note.className = "hint";
+      note.id = "folder-hint";
+      note.textContent = "DPLA and Europeana don't say which records are folders, so some may remain.";
+      box.appendChild(note);
+      return box;
+    }
+
+    // "label" is the chip's wording, when it differs from the stored value.
+    function chip(group, value, count, label = value) {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "chip";
       b.setAttribute("aria-pressed", filters[group].has(value) ? "true" : "false");
-      b.append(value);
+      b.append(label);
       const c = document.createElement("span");
       c.className = "count";
       c.textContent = count.toLocaleString();
