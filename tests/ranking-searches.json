@@ -1,0 +1,14 @@
+[
+  { "q": "1918 flu", "goal": "Photos, reports and newspapers from the 1918-1919 epidemic; modern books and unrelated 1918 items lower" },
+  { "q": "influenza board of health", "from": 1917, "to": 1920, "goal": "Health boards' reports, notices and orders about influenza" },
+  { "q": "influenza mask", "from": 1918, "to": 1919, "goal": "People wearing masks, and orders or news about wearing them" },
+  { "q": "pancho villa", "goal": "Period photos, newspapers and documents about Villa himself; later films and namesake places lower" },
+  { "q": "columbus raid", "from": 1916, "to": 1917, "goal": "Villa's 1916 attack on Columbus, New Mexico; not Christopher Columbus or Columbus, Ohio" },
+  { "q": "revolución mexicana", "from": 1910, "to": 1920, "goal": "Sources from the Mexican Revolution, in Spanish and English" },
+  { "q": "ciudad juarez", "from": 1910, "to": 1920, "goal": "Juárez during the Revolution: battles, streets, the border crossing" },
+  { "q": "punitive expedition", "from": 1916, "to": 1917, "goal": "Pershing's expedition into Mexico: soldiers, camps, orders, reports" },
+  { "q": "war bonds poster", "from": 1914, "to": 1918, "goal": "First World War bond and loan posters themselves, from several countries" },
+  { "q": "recruitment poster 1915", "goal": "Recruiting posters from about 1915" },
+  { "q": "women munitions workers", "from": 1914, "to": 1918, "goal": "Photos and documents showing women making munitions in the First World War" },
+  { "q": "Kriegsanleihe", "goal": "German and Austrian war loan posters and documents" }
+]
