@@ -102,8 +102,9 @@
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
     .nara-notice { display: block; margin-top: 6px; }
 
-    /* ---------- Folded collections ----------
-       The button under a collection's third card, and the cards it opens. */
+    /* ---------- Folded groups ----------
+       The button under a group's last shown card, the cards it opens, and the
+       second "Show fewer" button after them. */
     button.action.fold-toggle {
       display: block; margin: -4px 0 12px; padding: 8px 14px; border-radius: 6px;
       text-align: left; overflow-wrap: anywhere; background: var(--card);
@@ -505,7 +506,7 @@
       showSidePanel(false);
       allResults = [];
       clearFilters();
-      openedCollections.clear(); // a new search starts with collections folded
+      openedCollections.clear(); // a new search starts with everything folded
       watchProgress(myNumber, params);
 
       let data;
@@ -818,15 +819,16 @@
     }
 
     // Redrawing the list replaces every card. If the keyboard was on one (or on
-    // a collection's button), this returns a function that puts it back.
+    // a group's button), this returns a function that puts it back.
     function rememberCardFocus() {
       const active = document.activeElement;
       // If the button or card can't take the keyboard, leave it on the results.
       const toList = () => document.getElementById("results-area").focus({ preventScroll: true });
       if (resultsBox.contains(active) && active.foldKey) {
-        const key = active.foldKey;
+        const { foldKey, isEnd } = active;
         return () => {
-          const again = [...resultsBox.querySelectorAll(".fold-toggle")].find((b) => b.foldKey === key);
+          const again = [...resultsBox.querySelectorAll(".fold-toggle")]
+            .find((b) => b.foldKey === foldKey && b.isEnd === isEnd);
           again ? again.focus() : toList();
         };
       }
@@ -1048,16 +1050,23 @@
       (again || document.getElementById("overview-title")).focus({ preventScroll: true });
     }
 
-    // ---------- Folding large collections ----------
-    // One collection can fill much of a list, so only its best 3 cards show
-    // where they rank; the rest wait behind a button under the third card.
-    // This only changes what the page shows, never the ranking or the counts.
+    // ---------- Folding large groups ----------
+    // One collection (or one library) can fill much of a list, so only its
+    // best few cards show where they rank; the rest wait behind a button under
+    // the last of those. This only changes what the page shows, never the
+    // ranking or the counts.
     const SHOWN_PER_COLLECTION = 3;
     const MIN_FOLDED = 3; // hiding 1 or 2 cards isn't worth a button
+    // Cards with no usable collection are grouped by the library or museum
+    // that holds them. That says much less about whether they belong together
+    // (one library holds all sorts of things), so more cards stay in view and
+    // only a really big pile is folded.
+    const SHOWN_PER_INSTITUTION = 5;
+    const MIN_FOLDED_INSTITUTION = 10;
 
     // Some "collection" names cover so much that their items don't really
-    // belong together, so they are never folded. (A name missed here only
-    // means a few cards get folded; a name wrongly listed means they don't.)
+    // belong together, so they aren't treated as collections. (A name missed
+    // here only means a few cards get folded together.)
     const BROAD_COLLECTIONS = [
       /^Record Group \d+$/i, // National Archives: a whole agency's records, with no series named
       /^General Collections$/i, // the Library of Congress's general book shelves
@@ -1066,72 +1075,106 @@
       /^American Archive of Public Broadcasting Collection$/i, // a website for many stations' recordings
     ];
 
-    // Same collection = same archive, institution and collection name.
-    // null: no collection, or too broad a one, so the card is never folded.
-    function collectionKey(item) {
+    // Grouping by holder only makes sense where it is one library or museum:
+    // at DPLA and Europeana. The Library of Congress's and National Archives'
+    // "institution" is a division or branch holding much of every search.
+    const HOLDERS_ARE_INSTITUTIONS = new Set(["DPLA", "Europeana"]);
+    // Names that stand for many holders' items, so are never grouped.
+    const UMBRELLA_HOLDERS = new Set([
+      "Europeana 1914-1918", // family papers sent in by thousands of people
+      "HathiTrust", "Internet Archive", "Biodiversity Heritage Library", // many libraries' scans
+    ]);
+
+    // Which group a card can be folded into, or null. Same collection = same
+    // archive, institution and collection name.
+    function groupOf(item) {
       const name = item.collection;
-      if (!name || BROAD_COLLECTIONS.some((broad) => broad.test(name))) return null;
-      return JSON.stringify([item.source, item.institution, name]);
+      if (name && !BROAD_COLLECTIONS.some((broad) => broad.test(name))) {
+        return { key: JSON.stringify([item.source, item.institution, name]), name, byInstitution: false };
+      }
+      const holder = item.institution;
+      if (!HOLDERS_ARE_INSTITUTIONS.has(item.source) || !holder || UMBRELLA_HOLDERS.has(holder)) return null;
+      return { key: JSON.stringify([item.source, holder]), name: holder, byInstitution: true };
     }
 
     // What to fold in `list` (the cards that match the filters, in ranked
     // order). Returns a Map: the card that gets a button under it ->
-    // { key, name, rest: the cards folded behind the button }.
+    // { key, name, byInstitution, rest: the cards folded behind the button }.
     function planFolding(list) {
-      const collections = new Map();
+      const groups = new Map();
       for (const item of list) {
-        const key = collectionKey(item);
-        if (!key) continue;
-        if (!collections.has(key)) collections.set(key, []);
-        collections.get(key).push(item);
+        const group = groupOf(item);
+        if (!group) continue;
+        if (!groups.has(group.key)) groups.set(group.key, { ...group, items: [] });
+        groups.get(group.key).items.push(item);
       }
       const plan = new Map();
-      for (const [key, items] of collections) {
-        if (items.length === list.length) continue; // the whole list is this collection
-        const rest = items.slice(SHOWN_PER_COLLECTION);
-        if (rest.length >= MIN_FOLDED) plan.set(items[SHOWN_PER_COLLECTION - 1], { key, name: items[0].collection, rest });
+      for (const { items, ...group } of groups.values()) {
+        if (items.length === list.length) continue; // the whole list is this one group
+        const shown = group.byInstitution ? SHOWN_PER_INSTITUTION : SHOWN_PER_COLLECTION;
+        const rest = items.slice(shown);
+        if (rest.length >= (group.byInstitution ? MIN_FOLDED_INSTITUTION : MIN_FOLDED)) {
+          plan.set(items[shown - 1], { ...group, rest });
+        }
       }
       return plan;
     }
 
-    // The collections the visitor has opened. They stay open when the list is
+    // The groups the visitor has opened. They stay open when the list is
     // redrawn (filters, late results); a new search empties this.
     const openedCollections = new Set();
 
-    // "(40 folded under their collections)", or nothing.
+    // "(40 folded into groups)", or nothing.
     function foldedText(plan) {
       const count = [...plan.values()]
         .filter((group) => !openedCollections.has(group.key))
         .reduce((sum, group) => sum + group.rest.length, 0);
-      return count ? ` (${count.toLocaleString()} folded under their collections)` : "";
+      return count ? ` (${count.toLocaleString()} folded into groups)` : "";
     }
 
-    // A collection's button, then its folded cards. onChange runs after a press.
+    // A group's button, then its folded cards (ending with a second "Show
+    // fewer" button). onChange runs after a press.
     function makeFold(group, number, onChange) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "action fold-toggle";
-      button.foldKey = group.key; // to find it again after a redraw
       const box = document.createElement("div");
       box.className = "folded";
       box.id = `folded-${number}`;
+      const foldButton = () => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "action fold-toggle";
+        button.foldKey = group.key; // to find it again after a redraw
+        button.setAttribute("aria-controls", box.id);
+        return button;
+      };
+      const button = foldButton(); // above the folded cards
+      const endButton = foldButton(); // after them, once open
+      endButton.isEnd = true;
       group.rest.forEach((item) => box.appendChild(makeResultCard(item)));
-      button.setAttribute("aria-controls", box.id);
+      box.appendChild(endButton);
+
+      const fewer = group.byInstitution ? `Show fewer from ${group.name}` : "Show fewer from this collection";
+      endButton.textContent = fewer;
+      endButton.setAttribute("aria-expanded", "true"); // only on screen while open
       const draw = () => {
         const open = openedCollections.has(group.key);
         box.hidden = !open;
         button.setAttribute("aria-expanded", open ? "true" : "false");
-        button.textContent = open
-          ? "Show fewer from this collection"
-          : `Show ${group.rest.length.toLocaleString()} more from ${group.name}`;
+        button.textContent = open ? fewer : `Show ${group.rest.length.toLocaleString()} more from ${group.name}`;
       };
       draw();
-      button.addEventListener("click", () => {
+      const press = () => {
         openedCollections.has(group.key) ? openedCollections.delete(group.key) : openedCollections.add(group.key);
         draw();
         // Don't leave details showing for a card that was just folded away.
         if (box.hidden && openDetails && box.contains(openDetails.card)) closeDetails();
         onChange();
+      };
+      button.addEventListener("click", press);
+      endButton.addEventListener("click", () => {
+        press();
+        // This button is now hidden, so take the visitor back to the main one.
+        button.focus({ preventScroll: true });
+        button.scrollIntoView({ block: "center" });
       });
       return [button, box];
     }

@@ -31,7 +31,8 @@ function element() {
     append(...parts) { parts.forEach((p) => this.children.push(p)); },
     setAttribute(name, value) { this.attributes[name] = value; },
     addEventListener(name, fn) { this.listeners[name] = fn; },
-    focus() {},
+    focus() { focused = this; },
+    scrollIntoView() { scrolled = this; },
     contains(other) { return this.children.includes(other); },
     querySelectorAll() { return []; },
     set textContent(value) { this.text = value; this.children = []; },
@@ -41,6 +42,8 @@ function element() {
 }
 const byId = {};
 let closed = 0;
+let focused = null; // what the keyboard is on
+let scrolled = null; // what was scrolled into view
 const sandbox = {
   document: { createElement: element, getElementById: (id) => (byId[id] = byId[id] || element()) },
   resultsBox: element(), statusLine: element(), summaryText: ", with similar items grouped.", noteText: "",
@@ -61,7 +64,7 @@ const make = (prefix, n, collection, extra = {}) =>
 const show = (list) => { sandbox.list = list; run("allResults = list; showResults();"); };
 // What is on screen, in order: card titles, button wording, and [hidden cards].
 const screen = () => sandbox.resultsBox.children.map((c) =>
-  c.card ? c.text : c.className === "folded" ? (c.hidden ? "[hidden]" : c.children.map((k) => k.text).join(" ")) : c.text);
+  c.card ? c.text : c.className === "folded" ? (c.hidden ? "[hidden]" : c.children.filter((k) => k.card).map((k) => k.text).join(" ")) : c.text);
 const buttons = () => sandbox.resultsBox.children.filter((c) => c.type === "button");
 const status = () => sandbox.statusLine.textContent;
 const plan = (list) => { sandbox.list = list; return run("[...planFolding(list)]"); };
@@ -78,7 +81,7 @@ show(mixed);
 same("best 3 stay where they rank", screen(),
   ["a1", "x1", "a2", "b1", "a3", "Show 4 more from A", "[hidden]", "x2", "b2"]);
 same("status counts everything and says what's folded", status(),
-  "Showing 11 results (4 folded under their collections), with similar items grouped.");
+  "Showing 11 results (4 folded into groups), with similar items grouped.");
 same("button is collapsed", buttons()[0].attributes["aria-expanded"], "false");
 
 buttons()[0].listeners.click();
@@ -91,13 +94,14 @@ same("closed again", screen()[5], "Show 4 more from A");
 check("count is back", status().includes("(4 folded"));
 
 // ---------- Which results belong together ----------
+// The library of Congress has no institution rule, so this shows the collection rule alone.
 const none = (list) => plan([...list, ...make("z", 1, null)]).length;
+const loc = { source: "Library of Congress" };
 same("same name, different archives", none([...make("a", 3, "A"), ...make("b", 3, "A", { source: "Europeana" })]), 0);
 same("same name, different institutions", none([...make("a", 3, "A"), ...make("b", 3, "A", { institution: "Other" })]), 0);
-same("no collection is never folded", none(make("a", 20, null)), 0);
 for (const name of ["Record Group 59", "General Collections", "Villanova University Digital Collections",
   "California Revealed from Some College", "American Archive of Public Broadcasting Collection"]) {
-  same(`too broad: ${name}`, none(make("a", 20, name)), 0);
+  same(`too broad: ${name}`, none(make("a", 20, name, loc)), 0);
 }
 for (const name of ["Central Decimal Files, Record Group 59", "Dime Novels", "Bain Collection"]) {
   same(`a real collection: ${name}`, none(make("a", 20, name)), 1);
@@ -126,9 +130,62 @@ check("late results join the open group", screen()[4].endsWith("late3"));
 run("openedCollections.clear()"); // what a new search does
 show(list);
 same("a new search starts folded", buttons().map((c) => c.attributes["aria-expanded"]), ["false", "false"]);
-same("counts after a new search", status(), "Showing 16 results (9 folded under their collections), with similar items grouped.");
+same("counts after a new search", status(), "Showing 16 results (9 folded into groups), with similar items grouped.");
 same("filter chips still count every result",
   byId.facets.children[0].children[1].children.map((c) => c.textContent), ["Text9", "Map7"]);
+
+// ---------- Folding by institution ----------
+const villanova = { institution: "Villanova University" };
+const other = make("z", 1, null, loc);
+const by = (list) => plan(list).map(([last, g]) => [last.title, g.rest.length, g.byInstitution]);
+same("43 with a broad collection name: best 5, 38 folded",
+  by([...make("v", 43, "Villanova University Digital Collections", villanova), ...other]), [["v5", 38, true]]);
+same("14 from an institution: not folded", by([...make("v", 14, null, villanova), ...other]), []);
+same("15 from an institution: 10 folded", by([...make("v", 15, null, villanova), ...other]), [["v5", 10, true]]);
+same("a Library of Congress division with 40: not folded",
+  by([...make("p", 40, null, { ...loc, institution: "Library of Congress, Manuscript Division" }), ...make("z", 1, null)]), []);
+same("a National Archives branch with 40: not folded",
+  by([...make("n", 40, null, { source: "National Archives" }), ...other]), []);
+same("an umbrella holder: not folded",
+  by([...make("e", 40, null, { source: "Europeana", institution: "Europeana 1914-1918" }), ...other]), []);
+same("same institution, two archives: kept apart",
+  by([...make("a", 8, null), ...make("b", 8, null, { source: "Europeana" }), ...other]), []);
+same("a real collection and other results from one institution",
+  by([...make("c", 10, "A"), ...make("o", 15, null), ...other]),
+  [["c3", 7, false], ["o5", 10, true]]);
+same("collection cards don't count toward the institution",
+  by([...make("c", 10, "A"), ...make("o", 14, null), ...other]), [["c3", 7, false]]);
+same("a list from one institution only: not folded", by(make("v", 40, null, villanova)), []);
+const museum = { source: "Europeana", institution: "Museum of Ethnography" };
+same("a Europeana museum with 20: 15 folded", by([...make("m", 20, null, museum), ...other]), [["m5", 15, true]]);
+
+// ---------- The buttons, and the second "Show fewer" ----------
+run("openedCollections.clear()");
+show([...make("v", 43, null, villanova), ...other]);
+const main = () => buttons()[0];
+const boxNow = () => sandbox.resultsBox.children[sandbox.resultsBox.children.indexOf(main()) + 1];
+const endButton = () => boxNow().children[boxNow().children.length - 1];
+same("institution wording", main().text, "Show 38 more from Villanova University");
+same("institution status", status(), "Showing 44 results (38 folded into groups), with similar items grouped.");
+main().listeners.click();
+same("institution wording, open", main().text, "Show fewer from Villanova University");
+same("second button follows the last card", [endButton().text, boxNow().children.length], ["Show fewer from Villanova University", 39]);
+sandbox.openDetails = { card: boxNow().children[0] };
+const closedBefore = closed;
+focused = scrolled = null;
+endButton().listeners.click();
+check("second button closes the group", boxNow().hidden === true && main().attributes["aria-expanded"] === "false");
+check("keyboard goes to the main button", focused === main());
+check("main button scrolled into view", scrolled === main());
+check("details of a folded card close", closed === closedBefore + 1);
+same("count is back", status(), "Showing 44 results (38 folded into groups), with similar items grouped.");
+sandbox.openDetails = null;
+focused = scrolled = null;
+main().listeners.click();
+main().listeners.click();
+check("main button doesn't scroll the page", scrolled === null);
+run("openedCollections.clear()");
+show(list);
 
 // ---------- Details of a card that gets folded ----------
 buttons()[0].listeners.click();
