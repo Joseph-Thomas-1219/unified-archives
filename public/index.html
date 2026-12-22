@@ -284,6 +284,8 @@
         <!-- An archive that didn't answer in time: a note, later an "add them"
              button. Also role="status", so the change is read out politely. -->
         <div class="late-results" id="late-results" role="status" aria-live="polite"></div>
+        <!-- The button to search the Library's books and newspapers, then how that's going. -->
+        <div class="late-results" id="books-box" role="status" aria-live="polite"></div>
         <div class="search-notes" id="search-notes"></div>
         <details class="overview" id="overview" hidden>
           <summary>Narrow these results</summary>
@@ -447,6 +449,7 @@
       runningSearch = null;
       if (searchController) searchController.abort();
       stopWatchingLate();
+      booksBox.textContent = "";
       allResults = [];
       clearFilters();
       closeDetails();
@@ -470,6 +473,7 @@
 
       statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
       stopWatchingLate();
+      booksBox.textContent = "";
       searchNotes.textContent = "";
       resultsBox.textContent = "";
       overview.hidden = true;
@@ -494,6 +498,7 @@
       runningSearch = null; // stops the progress line
       showAnswer(data, params, false);
       watchLateResults(myNumber, params, data.stillComing || []);
+      if (!data.booksAndNewspapers) offerBooks(myNumber, params);
     }
 
     // Put the server's answer on the page: credits, notes, overview and cards.
@@ -594,7 +599,7 @@
         }
         if (runningSearch !== myNumber || !Array.isArray(sources)) return;
         // A slower part of an archive (the Library's books and newspapers)
-        // doesn't hold up the results, so it isn't on this line.
+        // isn't part of an ordinary search, so it isn't on this line.
         showProgress(sources.filter((s) => s.state !== "idle" && !s.partOf), pieces);
       }
     }
@@ -690,9 +695,7 @@
       row.textContent = "";
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = name === LOC_SLOW
-        ? "Library of Congress books and newspapers are ready — add them"
-        : `${name} results are ready — add them`;
+      button.textContent = `${name} results are ready — add them`;
       button.addEventListener("click", () => addLateResults(myNumber, params, name, row, button));
       row.appendChild(button);
     }
@@ -712,10 +715,10 @@
       if (myNumber !== searchNumber) return; // a newer search replaced this one
       showAnswer(data, params, true);
       watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
-      // Books and newspapers count as Library of Congress results, marked with sourcePart.
-      const added = (data.results || []).filter((item) => (item.sourcePart || item.source) === name).length;
-      const results = `result${added === 1 ? "" : "s"}`;
-      const what = name === LOC_SLOW ? `${results} from ${inSentence(name)}` : `${name} ${results}`;
+      // If someone's books and newspapers came in with this list, drop their button.
+      if (data.booksAndNewspapers && booksBox.querySelector("button")) booksBox.textContent = "";
+      const added = (data.results || []).filter((item) => item.source === name).length;
+      const what = `${name} result${added === 1 ? "" : "s"}`;
       const done = document.createElement("p");
       done.tabIndex = -1; // so the keyboard can land here once the button is gone
       done.textContent = added
@@ -725,6 +728,89 @@
         : `${capitalize(inSentence(name))} answered, but had no results for this search.`;
       lateBox.prepend(done);
       done.focus({ preventScroll: true });
+    }
+
+    // ---------- The Library's books and newspapers, when asked for ----------
+    // They are slow and use up the Library's limit, so an ordinary search
+    // leaves them out. This button asks the server to search them; the page
+    // then checks as it does for late results, and adds them by itself.
+    const booksBox = document.getElementById("books-box");
+
+    // The button, with a line saying how long it takes, or what went wrong last time.
+    function offerBooks(myNumber, params, problem) {
+      booksBox.textContent = "";
+      const row = document.createElement("p");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Search Library of Congress books and newspapers";
+      button.addEventListener("click", () => askForBooks(myNumber, params));
+      row.append(problem ? `${problem} ` : "", button, problem ? "" : " Takes about 35 seconds.");
+      booksBox.appendChild(row);
+    }
+
+    // Replace what's in the box with one line of text.
+    function sayAboutBooks(text) {
+      booksBox.textContent = "";
+      const row = document.createElement("p");
+      row.tabIndex = -1; // so the keyboard can land here once the button is gone
+      row.textContent = text;
+      booksBox.appendChild(row);
+      return row;
+    }
+
+    async function askForBooks(myNumber, params) {
+      sayAboutBooks("Searching the Library of Congress's books and newspapers… This takes about 35 seconds. " +
+        "The results will be added to your list by themselves.").focus({ preventScroll: true });
+      const noAnswer = `${capitalize(inSentence(LOC_SLOW))} didn't come through this time. You can try again.`;
+      let started;
+      try {
+        started = await askServer("/api/search-newspapers?" + params, searchController.signal);
+      } catch (err) {
+        if (myNumber === searchNumber) offerBooks(myNumber, params, err.message); // e.g. the Library is busy
+        return;
+      }
+      const stopAt = Date.now() + LATE_CHECK_FOR_MS;
+      let state = started.state;
+      while (state !== "ready") {
+        if (Date.now() >= stopAt) return offerBooks(myNumber, params, noAnswer);
+        await new Promise((resolve) => setTimeout(resolve, LATE_CHECK_EVERY_MS));
+        if (myNumber !== searchNumber) return; // a new search: stop waiting
+        const source = (await askHowItsGoing(params)).find((s) => s.name === LOC_SLOW);
+        if (myNumber !== searchNumber) return;
+        if (!source) continue; // no report this time: check again
+        state = source.state;
+        if (state !== "ready" && state !== "searching") {
+          return offerBooks(myNumber, params, source.message || noAnswer);
+        }
+      }
+      if (myNumber !== searchNumber) return;
+      addBooks(myNumber, params);
+    }
+
+    // Ask for the same search again (now it includes the saved books and
+    // newspapers) and redraw the list, keeping the visitor's filters.
+    async function addBooks(myNumber, params) {
+      let data;
+      try {
+        data = await askServer("/api/search?" + params, searchController.signal);
+      } catch (err) {
+        if (myNumber === searchNumber) offerBooks(myNumber, params, `Couldn't add them just now. ${err.message}`);
+        return;
+      }
+      if (myNumber !== searchNumber) return; // a newer search replaced this one
+      showAnswer(data, params, allResults.length > 0); // with no earlier list, set the panel up as new
+      watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
+      if (!data.booksAndNewspapers) return offerBooks(myNumber, params);
+      // They count as Library of Congress results, marked with sourcePart.
+      const added = (data.results || []).filter((item) => item.sourcePart === LOC_SLOW).length;
+      const missing = data.booksIncomplete
+        ? " Part of that search didn't come through; searching again in a few minutes may include the rest."
+        : "";
+      sayAboutBooks((added
+        // The whole list is ranked again with the new results, so say so:
+        // cards the reader was looking at may have moved.
+        ? `Added ${added.toLocaleString()} result${added === 1 ? "" : "s"} from ${inSentence(LOC_SLOW)} to the list, and re-ordered it so the best matches from all archives come first.`
+        : `${capitalize(inSentence(LOC_SLOW))} answered, but had no results for this search.`) + missing);
     }
 
     // ---------- Notes under the status line ----------
