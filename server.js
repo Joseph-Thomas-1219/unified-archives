@@ -1738,6 +1738,7 @@ const CONTENT_TYPES = {
   ".jpg": "image/jpeg",
   ".ico": "image/x-icon",
   ".webmanifest": "application/manifest+json",
+  ".woff2": "font/woff2",
 };
 
 // The file in public/ that a web address asks for, or null if it isn't one
@@ -1763,6 +1764,8 @@ async function sendPublicFile(res, pathname) {
   if (file) {
     try {
       const body = await fs.promises.readFile(file);
+      // Fonts never change, so browsers may keep them for a year.
+      if (file.endsWith(".woff2")) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.writeHead(200, { "Content-Type": CONTENT_TYPES[path.extname(file).toLowerCase()] });
       return res.end(body);
     } catch {

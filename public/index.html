@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Unified Archives</title>
   <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/fonts/besley-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/fonts.css">
   <style>
     :root {
       --bg: #faf8f4;
@@ -13,22 +16,28 @@
       --muted: #666;
       --accent: #7a3b1e;
       --border: #e2ddd3;
+      --serif: Besley, Georgia, serif;                    /* site name, headings, record titles */
+      --sans: "Libre Franklin", system-ui, sans-serif;    /* everything else */
     }
     body {
       margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
+      font-family: var(--sans);
+      line-height: 1.45;
       background: var(--bg);
       color: var(--text);
     }
     main { max-width: 760px; margin: 0 auto; padding: 32px 16px; }
-    h1 { margin: 0 0 4px; font-size: 2rem; }
+    h1, h2 { font-family: var(--serif); font-weight: 600; line-height: 1.25; }
+    h1 { margin: 0 0 4px; font-size: 1.75rem; }
+    button, input { font-family: inherit; }
     .tagline { margin: 0 0 24px; color: var(--muted); }
     form { display: flex; flex-wrap: wrap; gap: 8px; }
     input[type="search"], input[type="number"] {
-      padding: 10px 12px; font-size: 1rem;
-      border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px 12px; font-size: 1rem; color: var(--text); background: var(--card);
+      border: 1px solid var(--muted); border-radius: 6px;
     }
-    input[type="search"] { flex: 1 1 240px; min-width: 0; }
+    input::placeholder { color: var(--muted); opacity: 1; }
+    input[type="search"] { flex: 1 1 0; min-width: 0; } /* "0" keeps Search beside it on phones */
     .years { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 0.95rem; }
     .years label { display: flex; gap: 6px; align-items: center; }
     .years input[type="number"] { width: 5.5em; }
@@ -39,6 +48,40 @@
       background: var(--accent); color: #fff; cursor: pointer;
     }
     a { color: var(--accent); }
+
+    /* ---------- The start page (before any search) ----------
+       The script puts class="start" on <body> until a search runs. */
+    body:not(.start) .start-only { display: none; }
+    .examples { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 18px 0 0; }
+    .examples a { padding: 6px 0; }
+    .archives { margin-top: 56px; }
+    .archives h2 { margin: 0 0 16px; font-size: 1.25rem; }
+    .archives ul { display: grid; gap: 20px 32px; margin: 0; padding: 0; list-style: none; }
+    .archives li { padding-top: 12px; border-top: 2px solid var(--accent); }
+    .archives a { font-weight: 600; }
+    .archives p { margin: 4px 0 0; color: var(--muted); font-size: 0.95rem; }
+    body.start footer { margin-top: 48px; }
+    @media (min-width: 600px) {
+      .archives ul { grid-template-columns: 1fr 1fr; }
+      body.start main { padding-top: 56px; }
+      body.start h1 { font-size: 2.75rem; }
+      body.start .tagline { margin-bottom: 32px; font-size: 1.15rem; }
+      body.start form { gap: 14px 10px; }
+      body.start input[type="search"] { padding: 15px 16px; font-size: 1.2rem; }
+      body.start form button { padding: 15px 28px; font-size: 1.1rem; }
+      body.start .years { flex-basis: 100%; } /* the years get a row of their own */
+    }
+    @media (min-width: 1100px) {
+      body.start main { max-width: 960px; }
+    }
+    @media (max-width: 599px) {
+      main { padding-top: 24px; }
+      .tagline { margin: 10px 0 20px; }
+      .archives { margin-top: 40px; }
+    }
+    @media (max-width: 360px) { /* the smallest phones: keep From and To on one line */
+      .years input[type="number"] { width: 3.4em; padding: 10px 8px; }
+    }
 
     /* ---------- Keyboard and screen-reader helpers ---------- */
     /* A clear outline on whatever the keyboard is on (Tab key). */
@@ -52,22 +95,22 @@
     }
     /* "Skip to results": hidden until the Tab key reaches it. */
     .skip-link { position: absolute; left: 16px; top: -100px; z-index: 100; padding: 8px 12px;
-      background: var(--card); border: 2px solid var(--accent); border-radius: 6px; font-family: system-ui, sans-serif; }
+      background: var(--card); border: 2px solid var(--accent); border-radius: 6px; font-family: var(--sans); }
     .skip-link:focus { top: 12px; }
 
     #status { margin: 20px 0 8px; color: var(--muted); }
     #status .waiting { white-space: nowrap; }
     /* An archive that answered late: its note, then an "add them" button. */
     .late-results p {
-      margin: 0 0 12px; padding: 10px 12px; font: 0.9rem/1.45 system-ui, sans-serif;
+      margin: 0 0 12px; padding: 10px 12px; font: 0.9rem/1.45 var(--sans);
       background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 6px;
     }
-    .late-results button { padding: 8px 14px; font: 600 0.92rem system-ui, sans-serif; }
-    .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 system-ui, sans-serif; color: var(--muted); }
+    .late-results button { padding: 8px 14px; font: 600 0.92rem var(--sans); }
+    .search-notes p { margin: 0 0 8px; font: 0.88rem/1.45 var(--sans); color: var(--muted); }
     .search-notes p:last-child { margin-bottom: 14px; }
     .search-notes .see-all a { white-space: nowrap; }
     /* "Also try: ..." searches, written like links. */
-    .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 system-ui, sans-serif; color: var(--muted); overflow-wrap: anywhere; }
+    .suggestions { margin: 0 0 8px; font: 0.92rem/1.7 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
     .suggestions button { padding: 0; font: inherit; text-align: left; background: none; color: var(--muted); }
     .suggestions button .words { color: var(--accent); text-decoration: underline; }
     /* Phones: one suggestion per line, so none of the dots dangle. */
@@ -90,7 +133,7 @@
     }
     .badge {
       display: inline-block; margin-bottom: 6px; padding: 2px 8px;
-      font: 600 0.72rem/1.4 system-ui, sans-serif; letter-spacing: 0.03em; text-transform: uppercase;
+      font: 600 0.72rem/1.4 var(--sans); letter-spacing: 0.03em; text-transform: uppercase;
       color: var(--accent); background: #f3e9e1; border-radius: 999px;
     }
     .similar { margin-top: 6px; font-size: 0.9rem; }
@@ -113,19 +156,19 @@
 
     /* ---------- Save and Cite ---------- */
     .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .top-links { display: flex; align-items: center; gap: 14px; margin: 4px 0; font: 0.9rem system-ui, sans-serif; }
+    .top-links { display: flex; align-items: center; gap: 14px; margin: 4px 0; font: 0.9rem var(--sans); }
     /* Narrow phones: a smaller picture leaves more room for the title. */
     @media (max-width: 420px) {
       .result { gap: 12px; padding: 14px 12px; }
       .thumb { width: 64px; height: 64px; }
     }
     button#saved-button {
-      padding: 6px 12px; font: 600 0.9rem system-ui, sans-serif;
+      padding: 6px 12px; font: 600 0.9rem var(--sans);
       color: var(--accent); background: var(--card); border: 1px solid var(--border); border-radius: 999px;
     }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     button.action {
-      padding: 3px 10px; font: 0.82rem/1.4 system-ui, sans-serif;
+      padding: 3px 10px; font: 0.82rem/1.4 var(--sans);
       color: var(--accent); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
     }
     button.action:hover, button.action:focus-visible { border-color: var(--accent); }
@@ -136,7 +179,7 @@
     }
     .citation[hidden] { display: none; }
     .citation p { margin: 0 0 8px; }
-    .citation .note, .saved-note { font: 0.78rem system-ui, sans-serif; color: var(--muted); }
+    .citation .note, .saved-note { font: 0.78rem var(--sans); color: var(--muted); }
     dialog#saved-dialog {
       width: calc(100% - 32px); max-width: 720px; padding: 0;
       border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
@@ -150,7 +193,7 @@
     .saved-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid var(--border); }
     .saved-item:last-child { border-bottom: 0; }
     .saved-item p { flex: 1; margin: 0; font-size: 0.92rem; line-height: 1.45; overflow-wrap: anywhere; }
-    .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem system-ui, sans-serif; }
+    .saved-foot button, .saved-head button { padding: 6px 12px; font: 0.88rem var(--sans); }
     button.quiet { color: var(--accent); background: var(--bg); border: 1px solid var(--border); }
 
     /* ---------- Result details ----------
@@ -160,14 +203,14 @@
          pushing the cards below it down. */
     .result { flex-wrap: wrap; }
     .result .text { flex: 1 1 0; } /* "0" so the text never wraps under the picture */
-    #cards-hint { margin: 0 0 10px; font: 0.85rem system-ui, sans-serif; color: var(--muted); }
+    #cards-hint { margin: 0 0 10px; font: 0.85rem var(--sans); color: var(--muted); }
     .result .date-raw { border-bottom: 1px dotted var(--muted); cursor: help; }
     /* The "Details ▾" button on the right side of each card. */
     button.details-toggle {
       flex: 0 0 auto; align-self: center; display: flex; flex-direction: column; align-items: center;
       gap: 2px; min-width: 44px; min-height: 44px; padding: 6px 4px; margin: -6px -6px -6px 0;
       background: transparent; color: var(--accent); border-radius: 6px;
-      font: 600 0.7rem system-ui, sans-serif; letter-spacing: 0.02em;
+      font: 600 0.7rem var(--sans); letter-spacing: 0.02em;
     }
     button.details-toggle .chevron { font-size: 1.1rem; line-height: 1; transition: transform 0.15s; }
     .result:hover button.details-toggle, button.details-toggle:focus-visible { background: #f3e9e1; }
@@ -185,11 +228,11 @@
     #side-details { display: none; }
     .side-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
     .side-head h2 {
-      margin: 0; font: 600 0.75rem system-ui, sans-serif; letter-spacing: 0.04em;
+      margin: 0; font: 600 0.75rem var(--sans); letter-spacing: 0.04em;
       text-transform: uppercase; color: var(--muted);
     }
     .side-title { margin: 0 0 10px; font-weight: bold; overflow-wrap: anywhere; }
-    .side-empty { margin: 0; color: var(--muted); font: 0.88rem/1.45 system-ui, sans-serif; }
+    .side-empty { margin: 0; color: var(--muted); font: 0.88rem/1.45 var(--sans); }
     @media (min-width: 1100px) and (hover: hover) and (pointer: fine) {
       main { max-width: 1160px; }
       .layout.with-side { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
@@ -207,7 +250,7 @@
     .details .subjects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
     .details .subjects .label { color: var(--muted); font-size: 0.88rem; }
     button.subject {
-      padding: 2px 9px; font: 0.82rem/1.4 system-ui, sans-serif; color: var(--accent);
+      padding: 2px 9px; font: 0.82rem/1.4 var(--sans); color: var(--accent);
       background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
     }
     button.subject:hover, button.subject:focus-visible { border-color: var(--accent); }
@@ -216,7 +259,7 @@
     .overview {
       margin: 0 0 16px; padding: 12px 16px;
       background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-      font-family: system-ui, sans-serif;
+      font-family: var(--sans);
     }
     .overview summary { cursor: pointer; font-weight: 600; color: var(--text); padding: 4px 0; }
     .overview .hint { margin: 4px 0 12px; font-size: 0.85rem; color: var(--muted); }
@@ -228,7 +271,7 @@
     }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     button.chip {
-      padding: 4px 10px; font: 0.9rem/1.3 system-ui, sans-serif;
+      padding: 4px 10px; font: 0.9rem/1.3 var(--sans);
       color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
     }
     button.chip .count { margin-left: 4px; color: var(--muted); }
@@ -236,7 +279,7 @@
     button.chip[aria-pressed="true"] .count { color: #f3e9e1; }
     button.clear {
       padding: 0; background: none; color: var(--accent); text-decoration: underline;
-      font: 0.9rem system-ui, sans-serif;
+      font: 0.9rem var(--sans);
     }
 
     /* Decade chart: one bar per decade, bars grow up from one baseline. */
@@ -271,7 +314,7 @@
     .decade-tip .label { color: #ccc; margin-left: 4px; }
   </style>
 </head>
-<body>
+<body class="start">
   <a class="skip-link" href="#results-area">Skip to results</a>
   <main>
     <div class="topbar">
@@ -285,7 +328,8 @@
 
     <form id="search-form" role="search">
       <label for="query" class="visually-hidden">Search words</label>
-      <input type="search" id="query" name="q" placeholder="Try: volador, suffrage, Gold Rush letters" required>
+      <input type="search" id="query" name="q" placeholder="Person, place or event" required>
+      <button type="submit">Search</button>
       <div class="years">
         <label>From <input type="number" id="from" min="1000" max="2100" placeholder="year"></label>
         <label>To <input type="number" id="to" min="1000" max="2100" placeholder="year"></label>
@@ -293,8 +337,36 @@
           <input type="checkbox" id="undated" disabled> Include undated results
         </label>
       </div>
-      <button type="submit">Search</button>
     </form>
+
+    <!-- Start page only: hidden once a search runs. -->
+    <p class="examples start-only">
+      <span>Try a search:</span>
+      <a href="/?q=volador">volador</a>
+      <a href="/?q=suffrage">suffrage</a>
+      <a href="/?q=Gold+Rush+letters">Gold Rush letters</a>
+    </p>
+    <section class="archives start-only" aria-labelledby="archives-title">
+      <h2 id="archives-title">One search, four archives</h2>
+      <ul>
+        <li>
+          <a href="https://dp.la">Digital Public Library of America</a>
+          <p>Libraries, archives, museums and historical societies across the United States.</p>
+        </li>
+        <li>
+          <a href="https://www.loc.gov">Library of Congress</a>
+          <p>Photographs, manuscripts, maps, newspapers and books from the U.S. national library.</p>
+        </li>
+        <li>
+          <a href="https://www.europeana.eu">Europeana</a>
+          <p>Digitized collections from cultural institutions across Europe.</p>
+        </li>
+        <li>
+          <a href="https://www.archives.gov">National Archives and Records Administration</a>
+          <p>Records of the U.S. federal government, including Congress, the courts and presidential libraries.</p>
+        </li>
+      </ul>
+    </section>
 
     <div class="layout" id="layout">
       <div id="results-area" tabindex="-1">
@@ -465,6 +537,7 @@
 
     // Back to the empty starting page (e.g. Back to before the first search).
     function clearPage() {
+      document.body.classList.add("start"); // the start page's examples and archive list
       shownSearch = "";
       searchNumber += 1; // ignore any search still on its way
       runningSearch = null;
@@ -487,6 +560,7 @@
     }
 
     async function runSearch(params) {
+      document.body.classList.remove("start");
       const myNumber = ++searchNumber;
       if (searchController) searchController.abort(); // cancel the older search's request
       searchController = new AbortController();
