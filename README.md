@@ -21,7 +21,7 @@ Early development. Working now:
 - A mix of material types (text, audio, film, images), with near-duplicates grouped
 - Date filtering (From/To years). Since most DPLA records only have free-text dates, the site reads the years from each record itself rather than relying on DPLA's date filter.
 - Ranking for research: primary sources about the topic and from its period first, a mix of formats near the top, and a fair share for each archive (see `relevance.js`). With the site running, `node tests/relevance-check.js some-label` saves the top results for six test searches to `tests/results/some-label.txt` (kept on your computer only) to compare before and after a change; `node tests/relevance-logic-check.js` and `node tests/dates-check.js` check the ranking rules and date reading without the internet.
-- An overview panel above the results: counts by type of material, a chart of results by decade, archive and language. Clicking any of them narrows the list instantly.
+- An overview panel above the results: counts by type of material, a chart of results by decade, archive, the country where the item is held ("Held in") and language, plus "Hide folders" when the list has archival folders. Clicking any of them narrows the list instantly.
 - Result details: rest the pointer on a result (or click "Details ▾"; tap on phones) to see its creator, place, language, description with your search words highlighted, subject headings (click one to search for it) and collection.
 - Slow archives: if the Library of Congress doesn't answer in time, the results from the other archives are shown first. The server keeps working in the background (with one automatic retry for loc.gov), and a button appears on the page to add the late results if they arrive. The Library's books and newspapers are slower than its photos, manuscripts and maps, so they are searched only when a visitor presses "Search Library of Congress books and newspapers" (about 35 seconds); the page then adds them to the list. To stay under the Library's limit (20 requests a minute; going over blocks the site for an hour), the server makes at most 15 Library requests a minute and says the Library is busy past that.
 - Cite and save: each result has a Chicago-style citation to copy, and a Save button. Saved sources (kept in your browser only) can be copied as a bibliography, downloaded for Zotero (.ris: in Zotero, File → Import) or as a spreadsheet (.csv).
@@ -33,6 +33,18 @@ Deployed on Render (see "Deploying" below). Next: a ranking check across many se
 1. Install [Node.js](https://nodejs.org) (LTS version).
 2. Copy `.env.example` to a new file named `.env` and paste your keys after the `=` signs: `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`. Europeana and the National Archives are optional; without a key, the site leaves that archive out. `.env` is never uploaded to GitHub.
 3. In this folder, run `npm start`, then open http://localhost:3000
+
+## Ranking check
+
+Judge the top 10 results of many searches by eye, to see whether a ranking change makes them better. It runs only on your computer.
+
+1. Before the change, start the site: `npm start`
+2. In a second Terminal window: `node tests/judge.js before`, then open http://127.0.0.1:3200
+3. Mark each result Good, Okay or Off-topic (Tab to move, 1 / 2 / 3 to judge). Progress is saved as you go; Control + C stops it.
+4. Make the change, restart the site (Control + C, `npm start`), and run `node tests/judge.js after`.
+5. Compare at http://127.0.0.1:3200/scores
+
+The 12 shared searches are in `tests/ranking-searches.json`. To add your own, make `tests/results/my-searches.txt` (never uploaded), one search per line, with an optional range: `gold rush letters | 1848-1860`. New searches are spaced at least 25 seconds apart to respect the Library of Congress's limit. Verdicts are saved in `tests/results/judgments.json`; for National Archives results only counts are kept (its terms), so those are judged again in each run. `node tests/judge-check.js` checks the tool without the internet.
 
 ## Deploying
 
