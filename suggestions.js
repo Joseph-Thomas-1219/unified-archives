@@ -40,7 +40,7 @@ const GROUPS = [
   [
     "war bonds",
     { term: "Liberty Loan", note: "American, First World War", years: [1917, 1920] },
-    { term: "Kriegsanleihe", language: "German" },
+    { term: "Kriegsanleihe", language: "German", note: "First World War", years: [1914, 1919] },
     { term: "emprunt de la défense nationale", language: "French", note: "First World War", years: [1915, 1920] },
     { term: "war loan", note: "British" },
   ],

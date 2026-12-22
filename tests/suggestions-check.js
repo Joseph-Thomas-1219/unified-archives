@@ -48,7 +48,7 @@ nothing("suffrage"); // "suffrage" alone could be about any group's vote
 // ---------- Foreign terms stand alone; English ones keep the rest ----------
 includes("war bonds poster", "Kriegsanleihe");
 check("no mixed-language suggestion", !queries("war bonds poster").includes("Kriegsanleihe poster"));
-check("the language is in the note", suggest("war bonds").find((s) => s.query === "Kriegsanleihe").note === "German");
+check("the language is in the note", suggest("war bonds").find((s) => s.query === "Kriegsanleihe").note === "German, First World War");
 check("the period is in the note", suggest("war bonds").find((s) => s.query === "Liberty Loan").note === "American, First World War");
 
 // ---------- Years ----------
@@ -84,9 +84,9 @@ function exactly(search, want, range) {
   const when = range ? ` (${range.from || ""}-${range.to || ""})` : "";
   check(`"${search}"${when}: ${JSON.stringify(got)}`, JSON.stringify(got) === JSON.stringify(want));
 }
-exactly("war bonds 1943", ["Kriegsanleihe", "war loan 1943"]);
-exactly("war bonds", ["Kriegsanleihe", "war loan"], { from: 1941, to: 1945 });
-exactly("war bonds", ["Kriegsanleihe", "war loan"], { from: 1941, to: null });
+exactly("war bonds 1943", ["war loan 1943"]);
+exactly("war bonds", ["war loan"], { from: 1941, to: 1945 });
+exactly("war bonds", ["war loan"], { from: 1941, to: null });
 exactly("war bonds 1917", ["Liberty Loan 1917", "Kriegsanleihe", "emprunt de la défense nationale", "war loan 1917"]);
 exactly("war bonds", queries("war bonds"), { from: null, to: 1920 });
 exactly("european war 1939", []);
