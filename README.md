@@ -28,6 +28,10 @@ Early development. Working now:
 
 Deployed on Render (see "Deploying" below). Next: a ranking check across many searches, then request Europeana's project key and a higher National Archives limit.
 
+## Search suggestions
+
+For some searches the page offers "Also try:" links with other words the archives may use (period terms, or Spanish, French and German ones). The list is in `suggestions.js`. To add a group, copy an existing one inside `GROUPS`, for example `["victory gardens", { term: "war gardens", note: "First World War" }],`, change the words (the top of the file explains the parts), then run `node tests/suggestions-check.js` and restart the server. Only add terms you are sure records really use.
+
 ## Running it on your own computer
 
 1. Install [Node.js](https://nodejs.org) (LTS version).
