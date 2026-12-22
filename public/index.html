@@ -737,31 +737,36 @@
     // then checks as it does for late results, and adds them by itself.
     const booksBox = document.getElementById("books-box");
 
+    // Put a new line in the box. If the keyboard was in the box, keep it there
+    // (on `target`); if the visitor has moved on, leave them where they are.
+    function fillBooksBox(row, target) {
+      const hadFocus = booksBox.contains(document.activeElement);
+      booksBox.replaceChildren(row);
+      if (hadFocus) target.focus({ preventScroll: true });
+    }
+
     // The button, with a line saying how long it takes, or what went wrong last time.
     function offerBooks(myNumber, params, problem) {
-      booksBox.textContent = "";
       const row = document.createElement("p");
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = "Search Library of Congress books and newspapers";
       button.addEventListener("click", () => askForBooks(myNumber, params));
-      row.append(problem ? `${problem} ` : "", button, problem ? "" : " Takes about 35 seconds.");
-      booksBox.appendChild(row);
+      row.append(problem ? `${problem} ` : "", button, problem ? "" : " Takes up to a minute.");
+      fillBooksBox(row, button);
     }
 
     // Replace what's in the box with one line of text.
     function sayAboutBooks(text) {
-      booksBox.textContent = "";
       const row = document.createElement("p");
       row.tabIndex = -1; // so the keyboard can land here once the button is gone
       row.textContent = text;
-      booksBox.appendChild(row);
-      return row;
+      fillBooksBox(row, row);
     }
 
     async function askForBooks(myNumber, params) {
-      sayAboutBooks("Searching the Library of Congress's books and newspapers… This takes about 35 seconds. " +
-        "The results will be added to your list by themselves.").focus({ preventScroll: true });
+      sayAboutBooks("Searching the Library of Congress's books and newspapers… This takes up to a minute. " +
+        "The results will be added to your list by themselves.");
       const noAnswer = `${capitalize(inSentence(LOC_SLOW))} didn't come through this time. You can try again.`;
       let started;
       try {
@@ -788,6 +793,21 @@
       addBooks(myNumber, params);
     }
 
+    // Redrawing the list replaces every card. If the keyboard was on one, this
+    // returns a function that puts it back on the same record's card.
+    function rememberCardFocus() {
+      const card = resultsBox.contains(document.activeElement) && document.activeElement.closest(".result");
+      const link = card && card.querySelector("h2 a");
+      if (!link) return () => {};
+      const href = link.href;
+      const controls = (el) => [...el.querySelectorAll("a, button, summary, input, textarea")];
+      const position = controls(card).indexOf(document.activeElement);
+      return () => {
+        const same = [...resultsBox.querySelectorAll(".result")].find((c) => c.querySelector("h2 a")?.href === href);
+        if (same) (controls(same)[position] || same.querySelector("h2 a")).focus();
+      };
+    }
+
     // Ask for the same search again (now it includes the saved books and
     // newspapers) and redraw the list, keeping the visitor's filters.
     async function addBooks(myNumber, params) {
@@ -799,13 +819,15 @@
         return;
       }
       if (myNumber !== searchNumber) return; // a newer search replaced this one
+      const restoreFocus = rememberCardFocus();
       showAnswer(data, params, allResults.length > 0); // with no earlier list, set the panel up as new
+      restoreFocus();
       watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
       if (!data.booksAndNewspapers) return offerBooks(myNumber, params);
       // They count as Library of Congress results, marked with sourcePart.
       const added = (data.results || []).filter((item) => item.sourcePart === LOC_SLOW).length;
       const missing = data.booksIncomplete
-        ? " Part of that search didn't come through; searching again in a few minutes may include the rest."
+        ? " Part of that search didn't come through. To try for the rest, run this search again after 5 minutes and press the button again."
         : "";
       sayAboutBooks((added
         // The whole list is ranked again with the new results, so say so:
