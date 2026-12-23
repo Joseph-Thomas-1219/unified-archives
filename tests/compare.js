@@ -102,7 +102,7 @@ async function addNewspapers(search) {
       site.saveToCache(site.searchKey(part, search.q, range), answer, 24 * 60 * 60 * 1000);
       const withoutLines = answer.results.filter((item) => item.pageFile && !item.passage).length;
       if (withoutLines) console.warn(`${search.q}: ${withoutLines} newspaper pages came without their lines`);
-      return !answer.incomplete && !withoutLines;
+      if (!answer.incomplete && !withoutLines) return true; // otherwise try once more
     } catch (err) {
       console.warn(`${search.q}: books and newspapers failed (${err.message})`);
     }
