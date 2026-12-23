@@ -16,9 +16,14 @@ const WEIGHTS = {
   // that a record is ABOUT the topic, especially in its subject headings.
   phraseInSubjects: 4,
   phraseInTitle: 3,
-  phraseInDescription: 1.5,
+  phraseInDescription: 1.5, // near its start, where it says what the item is
+  passingMention: 0.5, // further into a long description (see OPENING_WORDS)
+  // Share of your search words found in the title or subjects (0 to 1), times
+  // this: those parts say what a record is ABOUT, wherever the words stand.
+  // (With wordCoverage: 2 points for words in the headings, 1 for elsewhere.)
+  wordsInHeadings: 1,
   // Share of your search words found anywhere in the record (0 to 1), times this.
-  wordCoverage: 2,
+  wordCoverage: 1,
   // Your search included a kind of material ("letters", "photographs", ...)
   // and this record is that kind.
   genreMatch: 2,
@@ -36,6 +41,12 @@ const WEIGHTS = {
   // A small share of credit for the archive's own ranking, which is still useful.
   archiveRank: 1,
 };
+
+// A description's first words work like a caption: they say what the item is.
+// A phrase that only turns up later is a passing mention (a newsreel's long
+// shot list with one scene of munitions workers), so it doesn't make a strong
+// match. Short descriptions are all "opening".
+const OPENING_WORDS = 40;
 
 // How far outside the core period (in years) a date can be before it counts as "outside".
 const PERIOD_MARGIN_YEARS = 15;
@@ -80,7 +91,8 @@ const ROUND_TWO_MIN_SCORE = 0;
 // top 20 for "mexican revolution" was all images, and the first strong text
 // match sat at #28. "Good" = a strong match scoring at least VARIETY_MIN_SCORE
 // and not dated far outside the period, so a weak, off-topic or much later
-// document isn't pulled up just for variety.
+// document isn't pulled up just for variety. It also needs your search words in
+// its title or subjects, so a film that only mentions the topic isn't either.
 const VARIETY_TOP = 20;
 const VARIETY_MIN_SCORE = 4;
 
@@ -172,11 +184,16 @@ function words(text) {
 
 // Does `phrase` (a list of words) appear, in order, inside `list`?
 function containsPhrase(list, phrase) {
-  if (phrase.length === 0) return false;
+  return phrasePosition(list, phrase) >= 0;
+}
+
+// Where `phrase` first starts inside `list` (0 = at the very start), or -1.
+function phrasePosition(list, phrase) {
+  if (phrase.length === 0) return -1;
   for (let i = 0; i + phrase.length <= list.length; i++) {
-    if (phrase.every((w, j) => list[i + j] === w)) return true;
+    if (phrase.every((w, j) => list[i + j] === w)) return i;
   }
-  return false;
+  return -1;
 }
 
 // ---------- Understanding the search ----------
@@ -210,9 +227,10 @@ function readSearch(query) {
 
 // Returns the points for one result, its tier, and allWordsInTitleOrSubjects
 // (used by mergeFairly, see canFillFairShare). Tiers:
-//   "strong": your whole search phrase appears in its title, subjects or description
-//             (and it isn't a web page)
-//   "other":  some of your words appear, or it's a newspaper page (those match
+//   "strong": your whole search phrase appears in its title, its subjects or the
+//             opening of its description (and it isn't a web page)
+//   "other":  some of your words appear, or the phrase only turns up far into
+//             a long description, or it's a newspaper page (those match
 //             inside their text, which the archives don't send us)
 //   "weak":   none of your words appear anywhere we can see
 function scoreResult(item, search, position, listLength) {
@@ -225,7 +243,9 @@ function scoreResult(item, search, position, listLength) {
 
   const inSubjects = subjectWordLists.some((list) => containsPhrase(list, search.topic));
   const inTitle = containsPhrase(titleWords, search.topic);
-  const inDescription = containsPhrase(descriptionWords, search.topic);
+  const describedAt = phrasePosition(descriptionWords, search.topic);
+  const inOpening = describedAt >= 0 && describedAt < OPENING_WORDS;
+  const mentionedLater = describedAt >= OPENING_WORDS;
   // Share of search words found (0 to 1). With no search words at all, 0,
   // so the score stays a number and sorting still works.
   const coverage = search.topic.length
@@ -236,17 +256,24 @@ function scoreResult(item, search, position, listLength) {
   const headingWords = new Set([...titleWords, ...allSubjectWords]);
   const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every((w) => hasWord(headingWords, w));
   const someWordInTitleOrSubjects = search.topic.some((w) => hasWord(headingWords, w));
+  const headingShare = search.topic.length
+    ? search.topic.filter((w) => hasWord(headingWords, w)).length / search.topic.length
+    : 0;
 
   let score = 0;
   if (inSubjects) score += WEIGHTS.phraseInSubjects;
   if (inTitle) score += WEIGHTS.phraseInTitle;
-  if (inDescription) score += WEIGHTS.phraseInDescription;
+  if (inOpening) score += WEIGHTS.phraseInDescription;
+  if (mentionedLater) score += WEIGHTS.passingMention;
   score += WEIGHTS.wordCoverage * coverage;
+  score += WEIGHTS.wordsInHeadings * headingShare;
 
   // Kind of material asked for in the search.
   const cueWords = new Set([...titleWords, ...allSubjectWords, ...formatWords]);
+  // (A description that opens "German propaganda poster..." says so too.)
+  const openingWords = new Set(descriptionWords.slice(0, OPENING_WORDS));
   const isAskedGenre = search.genres.some(
-    (g) => g.types.includes(item.type) || g.cues.some((c) => cueWords.has(c))
+    (g) => g.types.includes(item.type) || g.cues.some((c) => cueWords.has(c) || openingWords.has(c))
   );
   if (isAskedGenre) score += WEIGHTS.genreMatch;
 
@@ -260,7 +287,7 @@ function scoreResult(item, search, position, listLength) {
 
   // Web pages describe sources rather than being sources, so even a perfect
   // title match doesn't put them in the top tier.
-  const phraseFound = inSubjects || inTitle || inDescription;
+  const phraseFound = inSubjects || inTitle || inOpening;
   let tier = "weak";
   if (phraseFound && !WEB_TYPES.has(item.type)) tier = "strong";
   else if (coverage > 0 || item.type === "Newspaper") tier = "other";
@@ -402,7 +429,8 @@ function mixFormats(list) {
   const kind = (item) => item.type || "Other";
   // Not pulled up: weak matches, and anything dated far outside the topic's
   // period (a 2016 lecture or 2022 handouts for "mexican revolution").
-  const isGood = (item) => item.tier === "strong" && item.score >= VARIETY_MIN_SCORE && !item.outsidePeriod;
+  const isGood = (item) => item.tier === "strong" && item.score >= VARIETY_MIN_SCORE &&
+    !item.outsidePeriod && item.allWordsInTitleOrSubjects !== false;
   const pending = [...list];
   const result = [];
   while (pending.length) {
