@@ -43,7 +43,7 @@ global.fetch = async (input) => {
     ? { word_coordinates_url: `https://tile.loc.gov/text-services/word-coordinates-service?format=alto_xml&segment=%2Fservice%2Fndnp%2Fmade-up%2F${words}.xml&q=${words}` }
     : {};
   return reply({
-    results: [{ ...page, original_format: [kind], hassegments: true, resources: [{ files: 120 }], id: `https://www.loc.gov/item/${format}-${words}/`, title: `Made-up ${words} item from ${format}`, date: "1920" }],
+    results: [{ ...page, original_format: [kind], hassegments: true, resources: [{ files: 120 }], id: `https://www.loc.gov/item/${format}-${words}/`, title: format === "newspapers" ? "Made-up newspaper page" : `Made-up ${words} item from ${format}`, date: "1920" }],
     pagination: { of: 1 },
   });
 };

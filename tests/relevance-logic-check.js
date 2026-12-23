@@ -431,11 +431,23 @@ check(`newspapers: 3 pages first, then the rest by points among the partial matc
   paperOrder === "page-0,page-1,page-2,photo,page-3,page-4,page-5");
 // They help to guess the period, but can't outvote the records of a later topic.
 const modern = [
-  ...Array.from({ length: 40 }, (_, i) => ({ date: String(1966 + (i % 6)), tier: "strong", type: "Image", score: 8 })),
-  ...Array.from({ length: 10 }, () => ({ date: "1901-06-21", tier: "strong", type: "Newspaper", aboutPage: true, score: 4 })),
+  ...Array.from({ length: 50 }, (_, i) => ({ date: String(1966 + (i % 6)), tier: "strong", type: "Image", score: 8 })),
+  ...Array.from({ length: 20 }, () => ({ date: "1901-06-21", tier: "strong", type: "Newspaper", aboutPage: true, score: 4 })),
 ];
 const modernCore = relevance.applyPeriod(modern, {});
-check(`newspapers: 10 pages about circus panthers don't move the Black Panther Party's period (${modernCore.start}-${modernCore.end})`, modernCore.start >= 1960);
+check(`newspapers: 20 pages about circus panthers don't move the Black Panther Party's period (${modernCore.start}-${modernCore.end})`, modernCore.start >= 1960);
+const fewRecords = [1940, 1941, 1942].map((y) => ({ date: String(y), tier: "strong", type: "Image", score: 6 }));
+const wellsPages = [1893, 1894, 1894].map((y) => ({ date: String(y), tier: "strong", type: "Newspaper", aboutPage: true, score: 4 }));
+check("newspapers: but the best pages do help to find the period", relevance.applyPeriod([...fewRecords, ...wellsPages], {}).start < 1900);
+check("newspapers: a search made only of initials doesn't lift every page",
+  score(newsPage("the I. W. W. met", {}), relevance.readSearch("i w w")).tier === "other");
+check("newspapers: a page named after the search gets its words' points once",
+  score({ ...newsPage("the Evening Star, evening star", { evening: 9, star: 9 }), title: "x" }, relevance.readSearch("evening star")).score -
+  longReport.score < 0.001);
+const shareOrder = relevance.mergeFairly([relevance.sortByScore([...paperList.slice(0, 3),
+  { id: "parade-photo", tier: "other", score: 3.5, type: "Image", allWordsInTitleOrSubjects: true }, ...paperList.slice(3)])], takeTurns).map((item) => item.id);
+check("newspapers: pages don't take the places kept for good photos", shareOrder.indexOf("parade-photo") === 3);
+check("newspapers: each card appears once", new Set(shareOrder).size === shareOrder.length && shareOrder.length === 8);
 
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);

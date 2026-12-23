@@ -51,38 +51,39 @@ async function counting(action) {
 }
 
 async function run(server) {
-  let step = await counting(() => search("alpha"));
+  let step = await counting(() => search("alpha-beta"));
   let data = step.answer.body;
   check(`an ordinary search makes 3 Library requests: ${step.made}`, step.made.length === 3 && !step.made.includes("books") && !step.made.includes("newspapers"));
   check("it says books and newspapers aren't in the list", data.booksAndNewspapers === false);
   check("and doesn't call that a problem or still coming", data.problems.length === 0 && data.stillComing.length === 0);
-  check("status: books and newspapers idle", (await booksState("alpha")).state === "idle");
+  check("status: books and newspapers idle", (await booksState("alpha-beta")).state === "idle");
 
   step = await counting(async () => {
-    const answers = await Promise.all([ask("alpha"), ask("alpha")]);
-    await waitForBooks("alpha");
+    const answers = await Promise.all([ask("alpha-beta"), ask("alpha-beta")]);
+    await waitForBooks("alpha-beta");
     return answers;
   });
   check("two clicks at once are both told it's searching", step.answer.every((a) => a.status === 200 && a.body.state === "searching"));
   check(`and share 2 requests: ${step.made}`, step.made.length === 2);
 
-  step = await counting(() => search("alpha"));
+  step = await counting(() => search("alpha-beta"));
   data = step.answer.body;
   check("the same search now includes them", data.booksAndNewspapers === true && data.results.some((r) => r.sourcePart));
   check("with no new requests", step.made.length === 0);
   const page = data.results.find((r) => r.type === "Newspaper");
-  check("a newspaper page comes with the lines around the search words", page?.passage?.[1] === "alpha" && page.passage[0].endsWith("the "));
+  check("a newspaper page comes with the lines around the search words", page?.passage?.[1] === "alpha-beta" && page.passage[0].endsWith("the "));
+  check("those lines reach the ranking: the page is a strong match, though its title lacks the words", page?.tier === "strong");
   check("only newspaper pages have them", data.results.filter((r) => r.passage).length === 1);
-  check(`they were asked for once: ${textRequests}`, textRequests.join() === "alpha");
+  check(`they were asked for once: ${textRequests}`, textRequests.join() === "alpha-beta");
   check("what the server keeps for ranking isn't sent", !data.results.some((r) => "pageFile" in r || "pageMatch" in r));
   const folders = data.results.filter((r) => r.isFolder).map((r) => r.type);
   check(`only manuscripts are marked as folders, not books or newspapers: ${folders}`, folders.join() === "Manuscript");
-  step = await counting(() => ask("alpha"));
+  step = await counting(() => ask("alpha-beta"));
   check("asking again is ready at once, with no new requests", step.answer.body.state === "ready" && step.made.length === 0);
 
   step = await counting(() => ask(""));
   check("an empty search is refused", step.answer.status === 400 && step.made.length === 0);
-  step = await counting(() => get("/api/search-newspapers?q=alpha&from=19"));
+  step = await counting(() => get("/api/search-newspapers?q=alpha-beta&from=19"));
   check("a bad year is refused", step.answer.status === 400 && step.made.length === 0);
 
   step = await counting(async () => {
@@ -118,7 +119,7 @@ async function run(server) {
   await pause(300);
   step = await counting(() => ask("delta"));
   check("over the limit, a button click that would reach the Library is refused", step.answer.status === 429 && step.made.length === 0);
-  step = await counting(() => ask("alpha"));
+  step = await counting(() => ask("alpha-beta"));
   check("one that is already saved is still allowed", step.answer.body.state === "ready");
   step = await counting(() => search("failing"));
   check("a fully saved search without books and newspapers doesn't count", step.answer.status === 200 && step.made.length === 0);

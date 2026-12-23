@@ -289,6 +289,7 @@ function pageMentions(pageMatch, topic) {
   const text = words(pageMatch.text).filter((w) => !SKIP_WORDS.has(w));
   if (!containsPhrase(text, topic)) return 0;
   const counted = topic.filter((w) => w.length > 1); // the Library doesn't count initials ("Ida B. Wells")
+  if (counted.length === 0) return 0; // only initials ("I.W.W."): nothing to count
   const least = Math.min(...counted.map((w) => timesOnPage(pageMatch, w)));
   return least >= PAGE_MENTIONS ? least : 0;
 }
@@ -345,12 +346,9 @@ function scoreResult(item, search, position, listLength) {
   if (inOpening) score += WEIGHTS.phraseInDescription;
   const mentions = pageMentions(item.pageMatch, search.topic);
   const aboutPage = mentions > 0;
-  if (aboutPage) {
-    score += WEIGHTS.phraseOnPage * Math.min(1, mentions / PAGE_MENTIONS_FULL);
-    score += WEIGHTS.wordCoverage; // all the words are on the page
-  }
+  if (aboutPage) score += WEIGHTS.phraseOnPage * Math.min(1, mentions / PAGE_MENTIONS_FULL);
   if (mentionedLater) score += WEIGHTS.passingMention;
-  score += WEIGHTS.wordCoverage * coverage;
+  score += WEIGHTS.wordCoverage * (aboutPage ? 1 : coverage); // all the words are on such a page
   score += WEIGHTS.wordsInHeadings * headingShare;
 
   // Kind of material asked for in the search.
@@ -398,9 +396,12 @@ function applyPeriod(items, range, typedYears) {
   };
   const yearsOf = (list) => list.map(middleYear).filter((y) => y != null).sort((a, b) => a - b);
 
-  // Newspaper pages don't count: a few of them, found only when a visitor asks,
-  // shouldn't change the period and so reorder everything else.
-  const strong = items.filter((item) => item.tier === "strong");
+  // Newspaper pages were printed at the time, so they help to find the period
+  // (1890s pages for Ida B. Wells, not the 1940s housing project named after
+  // her). Only the best few count: the Library's newspapers mostly stop in 1963,
+  // and 20 pages about circus panthers would drag the Black Panther Party back.
+  const votingPages = sortByScore(items.filter((item) => item.aboutPage)).slice(0, PAGES_IN_FIRST_ROUND);
+  const strong = items.filter((item) => item.tier === "strong" && (!item.aboutPage || votingPages.includes(item)));
   let years = yearsOf(strong.filter((item) => PERIOD_TYPES.has(item.type)));
   if (years.length < 4) years = yearsOf(strong); // not enough photos/manuscripts: use all strong matches
   if (!typed && years.length < 4) return null; // too little to go on
@@ -472,7 +473,8 @@ function fallbackCard(roundTwo) {
 //      and strong matches dated more than FAR_OUTSIDE_YEARS from the period
 //      (the 1820 "Memoirs of the Mexican Revolution"). They are real sources,
 //      often for another period, so they still come before this archive's
-//      other partial matches and before every result in round 3.
+//      other partial matches and before every result in round 3. (Not so for
+//      newspaper pages, which take their place among the partial matches.)
 //   3. partial matches scoring below ROUND_TWO_MIN_SCORE (a 2018 French text
 //      scoring -2.5 for "gold rush letters"), then results that match none
 //      of your words
@@ -487,11 +489,13 @@ function splitIntoRounds(list) {
   const weak = list.filter((item) => item.tier === "weak" && !item.isFolder);
 
   const topStrong = strong.filter((item) => item.score >= FAIR_SHARE_MIN_SCORE && !item.farOutsidePeriod);
+  // Newspaper pages: the best few go first. The rest (extraPages) are sorted in
+  // with the partial matches, by points. They don't use up the FAIR_SHARE places.
   const firstPages = topStrong.filter((item) => item.aboutPage).slice(0, PAGES_IN_FIRST_ROUND);
   const extraPages = strong.filter((item) => item.aboutPage && !firstPages.includes(item));
   const firstRound = topStrong.filter((item) => !extraPages.includes(item));
   const heldBackStrong = strong.filter((item) => !topStrong.includes(item) && !item.aboutPage);
-  const promoted = other.filter(canFillFairShare).slice(0, Math.max(0, FAIR_SHARE - firstRound.length));
+  const promoted = other.filter(canFillFairShare).slice(0, Math.max(0, FAIR_SHARE - (firstRound.length - firstPages.length)));
   const restOther = [...other.filter((item) => !promoted.includes(item)), ...extraPages]
     .sort((a, b) => b.score - a.score);
   const okOther = restOther.filter((item) => item.score >= ROUND_TWO_MIN_SCORE);
