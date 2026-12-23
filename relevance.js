@@ -159,6 +159,42 @@ function hasWord(wordSet, word) {
   return (EQUIVALENTS_OF.get(word) || [word]).some((w) => wordSet.has(w));
 }
 
+// ---------- Different endings of the same word ----------
+// "recruitment" and "recruiting", "immigrant" and "immigration": the same
+// beginning with a different common ending. Cautious on purpose:
+//   - the shared beginning must be at least ROOT_LETTERS long, so "organ" and
+//     "organize", or "nation" and "nature", stay apart (and so do short pairs
+//     like "work" and "worker");
+//   - only these English endings count;
+//   - NOT_RELATED lists words whose root means something else.
+// Used only for finding single words, never for matching your whole phrase,
+// and worth less than the exact word (RELATED_WORTH).
+const ROOT_LETTERS = 6;
+const RELATED_WORTH = 0.75;
+const ENDINGS = ["ation", "ment", "ing", "ion", "ant", "ed", "er"]; // longest first
+const NOT_RELATED = new Set(["department", "information", "reformation"]);
+function rootOf(word) {
+  if (NOT_RELATED.has(word)) return word;
+  const ending = ENDINGS.find((e) => word.endsWith(e) && word.length - e.length >= ROOT_LETTERS);
+  return ending ? word.slice(0, -ending.length) : word;
+}
+
+// How well a record's words cover one search word: 1 for the word itself (or
+// its Spanish equivalent), RELATED_WORTH for a related form, 0 for neither.
+// `roots` is the set of rootOf() for every word in `wordSet`.
+function wordMatch(wordSet, roots, word) {
+  if (hasWord(wordSet, word)) return 1;
+  return word.length >= ROOT_LETTERS && roots.has(rootOf(word)) ? RELATED_WORTH : 0;
+}
+
+// The share of the search words found, from 0 to 1. With no search words at
+// all it is 0, so the score stays a number and sorting still works.
+function shareFound(wordSet, topic) {
+  if (!topic.length) return 0;
+  const roots = new Set([...wordSet].map(rootOf));
+  return topic.reduce((sum, word) => sum + wordMatch(wordSet, roots, word), 0) / topic.length;
+}
+
 // ---------- Turning text into comparable words ----------
 
 // Lowercase and remove accents, so "Revolución" matches "revolucion".
@@ -246,19 +282,17 @@ function scoreResult(item, search, position, listLength) {
   const describedAt = phrasePosition(descriptionWords, search.topic);
   const inOpening = describedAt >= 0 && describedAt < OPENING_WORDS;
   const mentionedLater = describedAt >= OPENING_WORDS;
-  // Share of search words found (0 to 1). With no search words at all, 0,
-  // so the score stays a number and sorting still works.
-  const coverage = search.topic.length
-    ? search.topic.filter((w) => hasWord(everything, w)).length / search.topic.length
-    : 0;
+  // Share of search words found (0 to 1).
+  const coverage = shareFound(everything, search.topic);
   // Every search word in the title or subject headings, the parts of a record
   // that say what it is about (a long description can mention anything).
+  // Related forms count here ("Recruiting" for "recruitment").
   const headingWords = new Set([...titleWords, ...allSubjectWords]);
-  const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every((w) => hasWord(headingWords, w));
-  const someWordInTitleOrSubjects = search.topic.some((w) => hasWord(headingWords, w));
-  const headingShare = search.topic.length
-    ? search.topic.filter((w) => hasWord(headingWords, w)).length / search.topic.length
-    : 0;
+  const headingRoots = new Set([...headingWords].map(rootOf));
+  const inHeadings = (w) => wordMatch(headingWords, headingRoots, w) > 0;
+  const allWordsInTitleOrSubjects = search.topic.length > 0 && search.topic.every(inHeadings);
+  const someWordInTitleOrSubjects = search.topic.some(inHeadings);
+  const headingShare = shareFound(headingWords, search.topic);
 
   let score = 0;
   if (inSubjects) score += WEIGHTS.phraseInSubjects;

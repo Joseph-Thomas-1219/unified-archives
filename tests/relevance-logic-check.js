@@ -381,5 +381,21 @@ const formatOrder = relevance.mergeFairly([formats], takeTurns).map((item) => it
 check(`mix of formats: brings up the letter, not the film that only mentions the topic (${formatOrder})`,
   formatOrder === "photo-1,photo-2,letter,photo-3,film-mention");
 
+// ---------- Different endings of the same word ----------
+const matches = (query, title) => score({ title, type: "Image" }, relevance.readSearch(query)).tier !== "weak";
+for (const [query, title] of [["recruitment", "Recruiting station"], ["recruitment", "Each recruit brings peace nearer"],
+  ["immigration", "Immigrants at Ellis Island"], ["enlistment", "Men enlisting"], ["settlers", "The settlement"]]) {
+  const ok = matches(query, title);
+  check(`endings: "${query}" ${title.includes("settlement") ? "stays apart from" : "matches"} "${title}"`, title.includes("settlement") ? !ok : ok);
+}
+for (const [query, title] of [["organ", "Organizing the union"], ["nation", "Nature study"], ["information", "The informer"],
+  ["department", "Departing troops"], ["community", "Communist meeting"], ["general", "Generation"], ["worker", "Works"]]) {
+  check(`endings: "${query}" stays apart from "${title}"`, !matches(query, title));
+}
+const recruit = relevance.readSearch("recruitment");
+check("endings: the exact word scores higher than a related form",
+  score({ title: "Recruitment office", type: "Image" }, recruit).score > score({ title: "Recruiting office", type: "Image" }, recruit).score);
+check("endings: a related form is never a phrase match (strong)", score({ title: "Recruiting office", type: "Image" }, recruit).tier === "other");
+
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);
