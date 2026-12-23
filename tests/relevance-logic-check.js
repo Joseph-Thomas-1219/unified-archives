@@ -354,5 +354,48 @@ check("typed year overrides the guess (6 results from 1913-1915, typed 1960)",
   })());
 check("typed year: the visitor's From-To wins over a typed year", relevance.applyPeriod(typedItems, { from: 1900, to: null }, [1915]) === null);
 
+// ---------- Where the words appear ----------
+// A phrase far into a long description is a passing mention, not a strong match.
+const workers = relevance.readSearch("women munitions workers");
+const score = (item, search) => relevance.scoreResult({ subjects: [], ...item }, search, 0, 1);
+const filler = Array.from({ length: 60 }, (_, i) => `scene${i}`).join(" ");
+const newsreel = score({ title: "Topical Budget 376-2", type: "Film/Video", description: `${filler} women munitions workers join the parade` }, workers);
+const caption = score({ title: "War work, 1914-1918", type: "Image", description: "Women munition workers sorting shells" }, workers);
+const titled = score({ title: "Women munitions workers", type: "Image" }, workers);
+const reordered = score({ title: "Munitions workers. Women", type: "Image" }, workers);
+check("words: a mention deep in a long description isn't a strong match", newsreel.tier === "other");
+check("words: a short description (a caption) still makes a strong match", caption.tier === "strong");
+check("words: title beats caption beats passing mention", titled.score > caption.score && caption.score > newsreel.score);
+check("words: all the words in the title, in another order, beat a passing mention", reordered.score > newsreel.score);
+const bonds = relevance.readSearch("war bonds poster");
+check("words: a description that opens by calling it a poster counts as a poster",
+  score({ title: "World War I", type: "Image", description: "German propaganda poster for war bonds" }, bonds).score -
+  score({ title: "World War I", type: "Image", description: "German propaganda picture for war bonds" }, bonds).score === relevance.WEIGHTS.genreMatch);
+// The mix of formats never pulls up a film that only mentions the topic.
+const formats = [
+  ...[1, 2, 3].map((i) => ({ id: `photo-${i}`, tier: "strong", score: 8, type: "Image", institution: `P${i}`, allWordsInTitleOrSubjects: true })),
+  { id: "film-mention", tier: "strong", score: 5, type: "Film/Video", institution: "F1", allWordsInTitleOrSubjects: false },
+  { id: "letter", tier: "strong", score: 5, type: "Manuscript", institution: "M1", allWordsInTitleOrSubjects: true },
+];
+const formatOrder = relevance.mergeFairly([formats], takeTurns).map((item) => item.id).join();
+check(`mix of formats: brings up the letter, not the film that only mentions the topic (${formatOrder})`,
+  formatOrder === "photo-1,photo-2,letter,photo-3,film-mention");
+
+// ---------- Different endings of the same word ----------
+const matches = (query, title) => score({ title, type: "Image" }, relevance.readSearch(query)).tier !== "weak";
+for (const [query, title] of [["recruitment", "Recruiting station"], ["recruitment", "Each recruit brings peace nearer"],
+  ["immigration", "Immigrants at Ellis Island"], ["enlistment", "Men enlisting"], ["settlers", "The settlement"]]) {
+  const ok = matches(query, title);
+  check(`endings: "${query}" ${title.includes("settlement") ? "stays apart from" : "matches"} "${title}"`, title.includes("settlement") ? !ok : ok);
+}
+for (const [query, title] of [["organ", "Organizing the union"], ["nation", "Nature study"], ["information", "The informer"],
+  ["department", "Departing troops"], ["community", "Communist meeting"], ["general", "Generation"], ["worker", "Works"]]) {
+  check(`endings: "${query}" stays apart from "${title}"`, !matches(query, title));
+}
+const recruit = relevance.readSearch("recruitment");
+check("endings: the exact word scores higher than a related form",
+  score({ title: "Recruitment office", type: "Image" }, recruit).score > score({ title: "Recruiting office", type: "Image" }, recruit).score);
+check("endings: a related form is never a phrase match (strong)", score({ title: "Recruiting office", type: "Image" }, recruit).tier === "other");
+
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);
