@@ -5,8 +5,13 @@
 // Each search is sent to the archives ONCE. The same answers are then put in
 // order twice: by the old ranking rules (relevance.js as saved in the git
 // branch or commit you name) and by the new ones (relevance.js as it is now).
-// The page shows both top 10s mixed together, without saying which rules
-// picked what, so a verdict can't favour one side. Scores: /scores
+// The page shows only the results that are in one top 10 but not the other
+// (the rest count the same for both), mixed together, without saying which
+// rules picked what, so a verdict can't favour one side. Scores: /scores
+//
+// While working on the rules, add "tune" to load the original 12 searches
+// instead, and see both orders at /tuning. The 10 new searches
+// (new-searches.json) are for one fair test at the end.
 //
 // It runs the real code in server.js, without starting the website. Stop the
 // site (npm start) first, so the two don't ask the Library of Congress at once.
@@ -40,6 +45,7 @@ function runCode(name, code) {
 }
 
 const oldCommit = process.argv[2] || "next-round";
+const tuningOnly = process.argv[3] === "tune";
 const oldRules = runCode("relevance-old.js", execFileSync("git", ["show", `${oldCommit}:relevance.js`], { cwd: ROOT, encoding: "utf8" }));
 const newRules = () => runCode("relevance-new.js", fs.readFileSync(path.join(ROOT, "relevance.js"), "utf8"));
 
@@ -77,9 +83,11 @@ function order(search, rules) {
   return job;
 }
 
+const changed = []; // the new searches whose top 10 differs between the rules
+let loaded = false;
 const ready = new Map(); // search key -> null, or an error
 async function fetchAll() {
-  for (const search of [...SETS.old, ...SETS.new]) {
+  for (const search of tuningOnly ? SETS.old : SETS.new) {
     const started = Date.now();
     let answer;
     for (let i = 0; i < 4; i++) {
@@ -92,6 +100,11 @@ async function fetchAll() {
     console.log(`${search.q}: ${answer.results.length} results; missing: ${missing.join(", ") || "none"}`);
     await sleep(Math.max(0, started + GAP_MS - Date.now()));
   }
+  if (!tuningOnly) {
+    for (const search of SETS.new) if ((await hold(search)).items.length) changed.push(search);
+    console.log(`${changed.length} of ${SETS.new.length} searches have a different top 10.`);
+  }
+  loaded = true;
   console.log("All searches are loaded.");
 }
 
@@ -105,7 +118,6 @@ const mix = (text) => [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 
 async function hold(search) {
   const key = lib.searchKey(search);
   if (held.has(key)) return held.get(key);
-  if (!ready.has(key)) throw new Error("This search is still loading. Try again in a minute or two.");
   const data = lib.loadData(RESULTS);
   const pool = new Map();
   const top = async (rules) => {
@@ -116,9 +128,12 @@ async function hold(search) {
       return pool.get(name); // the same card in both lists shares one verdict
     });
   };
-  const before = await top(oldRules);
-  const after = await top(newRules());
-  const items = [...pool.entries()].sort((a, b) => mix(a[0]) - mix(b[0])).map(([, item]) => item);
+  const allBefore = await top(oldRules);
+  const allAfter = await top(newRules());
+  const before = allBefore.filter((item) => !allAfter.includes(item));
+  const after = allAfter.filter((item) => !allBefore.includes(item));
+  const items = [...pool.entries()].sort((a, b) => mix(a[0]) - mix(b[0])).map(([, item]) => item)
+    .filter((item) => before.includes(item) || after.includes(item));
   const entry = { id: nextId++, items, before, after, about: { missing: ready.get(key), asked: [], fetched: new Date().toISOString() } };
   held.set(key, entry);
   return entry;
@@ -135,7 +150,7 @@ function save(search, entry) {
 }
 
 function scores() {
-  const c = lib.compareRuns(lib.loadData(RESULTS), SETS.new, "before", "after");
+  const c = lib.compareRuns(lib.loadData(RESULTS), changed, "before", "after");
   return { runs: ["before", "after"], a: "before", b: "after", a_overall: c.a, b_overall: c.b, rows: c.rows, fair: c.fair };
 }
 
@@ -173,16 +188,17 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/scores")) {
       return send(200, "text/html; charset=utf-8", fs.readFileSync(path.join(__dirname, "judge-page.html")));
     }
-    if (req.method === "GET" && url.pathname === "/tuning") {
+    if (req.method === "GET" && url.pathname === "/tuning" && tuningOnly && loaded) {
       return send(200, "text/plain; charset=utf-8", (await Promise.all(SETS.old.map((_, n) => tuning(n)))).join("\n\n"));
     }
+    if (!loaded) return json(503, { error: "The searches are still loading. Try again in a few minutes." });
     if (req.method === "GET" && url.pathname === "/score-data") return json(200, scores());
     if (req.method === "GET" && url.pathname === "/search") {
       const n = Number(url.searchParams.get("n")) || 0;
-      const search = SETS.new[n];
+      const search = changed[n];
       if (!search) return json(404, { error: "There is no such search." });
       const entry = await hold(search);
-      return json(200, { run: "both orders, mixed", n, count: SETS.new.length, search, errors: [], id: entry.id, items: entry.items, missing: entry.about.missing });
+      return json(200, { run: "only results that changed, old and new mixed", n, count: changed.length, search, errors: [], id: entry.id, items: entry.items, missing: entry.about.missing });
     }
     if (req.method === "POST" && url.pathname === "/verdict" && req.headers["content-type"] === "application/json") {
       let body = "";
@@ -191,7 +207,7 @@ const server = http.createServer(async (req, res) => {
         if (body.length > 1000) return json(400, { error: "Too long." });
       }
       const { n, id, i, verdict } = JSON.parse(body);
-      const search = SETS.new[n];
+      const search = changed[n];
       const entry = search && held.get(lib.searchKey(search));
       const item = entry?.id === id ? entry.items[i] : null;
       if (!item || !Object.hasOwn(lib.POINTS, verdict)) return json(409, { error: "That verdict couldn't be saved. Reload the page and try again." });
