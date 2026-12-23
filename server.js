@@ -17,6 +17,7 @@ const { suggest } = require("./suggestions"); // "Also try" searches
 const { UNITED_STATES, europeanaCountry, dplaCountry } = require("./countries"); // where items are kept
 const { titleCase, tidyTitle, tidyDate, languageFromCode, looksLikePoster, posterType, typeFromFormats, calisphereThumbnail } = require("./tidy"); // tidying archive text
 const { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, folderLabel } = require("./folders"); // folders, file codes, newspaper pages
+const { pageFile, passageUrls, readPassage } = require("./passages"); // where the words are on a newspaper page
 
 const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can choose another port
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
@@ -307,7 +308,7 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
       // Answers with missing parts are kept only briefly, so a later search
       // tries again. Answers from archives whose terms say not to (noCache)
       // are never saved.
-      if (!source.noCache) saveToCache(key, answer, answer.incomplete ? INCOMPLETE_KEEP_MS : undefined);
+      if (!source.noCache) saveToCache(key, answer, answer.incomplete || answer.passagesMissing ? INCOMPLETE_KEEP_MS : undefined);
       noteProgress(key, "ready");
       warnIfDataLooksOdd(source, answer.results);
       return answer;
@@ -730,8 +731,7 @@ function cleanLocItem(r) {
   // becomes "The Evening World (...), November 5, 1918, page 12". Its
   // description is only the first words of the page's scanned text (often an
   // advertisement), not the words you searched for, so it is not shown.
-  // (Getting the passage around the matched words takes one extra request
-  // per page, which the Library's limit doesn't allow.)
+  // The lines around those words come separately (see addPassages).
   const isNewspaper = textList(r.original_format).includes("newspaper");
   const title = isNewspaper ? rewriteNewspaperTitle(rawTitle) : rawTitle;
 
@@ -763,6 +763,7 @@ function cleanLocItem(r) {
     subjects: textList(r.subject),
     description: isNewspaper ? "" : textList(r.description).join(" "),
     formats: [...textList(r.original_format), ...textList(r.partof)],
+    ...(isNewspaper ? { pageFile: pageFile(r) } : {}), // for addPassages
     creator: textList(r.contributor).join("; "),
     languages: languageNames(r.language),
     // Shown in the card's details panel. The Library writes places and
@@ -826,11 +827,55 @@ function searchLoc(query, range) {
 // it only needs room in this minute for its own two requests.
 function searchLocSlow(query, range) {
   if (locIsBusy(LOC_SLOW_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, LOC_SLOW_LIMIT_MS, query, range).then((answer) => {
+  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, LOC_SLOW_LIMIT_MS, query, range).then(async (answer) => {
+    await addPassages([...answer.results, ...(answer.undatedResults || [])], query, answer);
     // Marked, so the page can count them when it adds them to the list.
     answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
     (answer.undatedResults || []).forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
     return answer;
+  });
+}
+
+// Newspaper pages are found by the words printed on them. This asks the
+// Library's text service for the lines around those words, and keeps them with
+// each page. An extra: if it fails, the pages are shown without their lines.
+//
+// The text service has its own limit (150 requests a minute, apart from the 20
+// for searches). One search needs at most 4 requests here (20 newspaper pages, 5 at a
+// time), and LOC_PER_MINUTE allows about 7 of these searches a minute, so we
+// stay far below it.
+const PASSAGE_LIMIT_MS = 10000; // it usually answers in 2-5 seconds
+const PASSAGE_PAUSE_MS = 60 * 60 * 1000; // going over its limit blocks us for an hour
+let passagesPausedUntil = 0;
+
+async function addPassages(items, query, answer) {
+  const pages = items.filter((item) => item.pageFile);
+  if (pages.length === 0) return;
+  const files = [...new Set(pages.map((item) => item.pageFile))];
+  const found = {}; // page file -> the Library's answer for it
+  await Promise.all(passageUrls(files, query).map(async (url) => {
+    try {
+      Object.assign(found, await askTextService(url));
+    } catch (err) {
+      answer.passagesMissing = true; // kept only briefly, so a later search tries again
+      console.warn(`Library of Congress: no newspaper passages this time (${err.message})`);
+    }
+  }));
+  for (const item of pages) {
+    const read = readPassage(found[item.pageFile]);
+    if (!read) continue;
+    item.passage = read.passage; // shown on the card
+    item.pageMatch = { text: read.text, counts: read.counts }; // used to rank it (relevance.js)
+  }
+}
+
+async function askTextService(url) {
+  if (Date.now() < passagesPausedUntil) throw new Error("waiting, because the Library asked us to slow down");
+  return withTimeLimit(PASSAGE_LIMIT_MS, async (signal) => {
+    const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
+    if (response.status === 429) passagesPausedUntil = Date.now() + PASSAGE_PAUSE_MS;
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return readJson(response, "the Library of Congress");
   });
 }
 
@@ -1610,6 +1655,8 @@ async function searchAll(query, range, includeUndated) {
     description: item.description && item.description.length > 700
       ? item.description.slice(0, 700).replace(/\s+\S*$/, "") + "…"
       : item.description,
+    pageFile: undefined, // these two are only for this server, so they aren't sent
+    pageMatch: undefined,
   }));
   // lostConnection: every archive failed because the site couldn't reach the internet.
   const lostConnection = archiveAnswers.every((answer) => answer.status === "rejected" && isConnectionError(answer.reason));

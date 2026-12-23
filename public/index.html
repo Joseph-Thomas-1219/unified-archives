@@ -154,6 +154,9 @@
     .when .unknown { font-weight: 400; color: var(--muted); }
     .meta { margin: 2px 0; font-size: 0.9rem; color: var(--muted); }
     .from-line { color: var(--text); }
+    /* The lines of a newspaper page where the search words appear. */
+    .passage { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--border); font-size: 0.95rem; line-height: 1.45; }
+    .passage .note { display: block; font-size: 0.85rem; color: var(--muted); }
     .folder-note { font-style: italic; }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
     .nara-notice { display: block; margin-top: 6px; }
@@ -281,7 +284,7 @@
     .details p { margin: 0 0 8px; }
     .details .facts { color: var(--muted); font-size: 0.88rem; }
     .details .desc { line-height: 1.45; }
-    .details mark { background: #f6e3a8; color: inherit; padding: 0 1px; border-radius: 2px; }
+    .details mark, .passage mark { background: #f6e3a8; color: inherit; padding: 0 1px; border-radius: 2px; }
     .details .subjects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
     .details .subjects .label { color: var(--muted); font-size: 0.88rem; }
     button.subject {
@@ -1640,6 +1643,7 @@
       }
 
       text.appendChild(makeDateLine(item)); // with the type of material beside it
+      if (item.passage) text.appendChild(makePassage(item.passage));
       addMeta(text, "Held by", item.institution || "Unknown");
       addMeta(text, "Found via", item.source);
 
@@ -1721,6 +1725,25 @@
         setUpDetails(card, toggle, item);
       }
       return card;
+    }
+
+    // The lines of a newspaper page where the search words appear. They arrive
+    // in pieces: plain text, a matched word, plain text, a matched word, ...
+    function makePassage(pieces) {
+      const p = document.createElement("p");
+      p.className = "passage";
+      const note = document.createElement("span");
+      note.className = "note";
+      note.textContent = "From this page, as read by a computer (expect misspellings):";
+      p.append(note, "“…");
+      pieces.forEach((piece, i) => {
+        if (i % 2 === 0) return p.append(piece);
+        const mark = document.createElement("mark");
+        mark.textContent = piece;
+        p.appendChild(mark);
+      });
+      p.append("…”");
+      return p;
     }
 
     // "May 1967" and the type of material. The date is tidied like a citation;

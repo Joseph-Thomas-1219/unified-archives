@@ -20,6 +20,7 @@ function check(name, ok) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const requests = []; // every Library request: { time, format }
+const textRequests = []; // the search words of every request for newspaper passages
 
 async function get(address) {
   const response = await fetch(BASE + address);
@@ -69,6 +70,11 @@ async function run(server) {
   data = step.answer.body;
   check("the same search now includes them", data.booksAndNewspapers === true && data.results.some((r) => r.sourcePart));
   check("with no new requests", step.made.length === 0);
+  const page = data.results.find((r) => r.type === "Newspaper");
+  check("a newspaper page comes with the lines around the search words", page?.passage?.[1] === "alpha" && page.passage[0].endsWith("the "));
+  check("only newspaper pages have them", data.results.filter((r) => r.passage).length === 1);
+  check(`they were asked for once: ${textRequests}`, textRequests.join() === "alpha");
+  check("what the server keeps for ranking isn't sent", !data.results.some((r) => "pageFile" in r || "pageMatch" in r));
   const folders = data.results.filter((r) => r.isFolder).map((r) => r.type);
   check(`only manuscripts are marked as folders, not books or newspapers: ${folders}`, folders.join() === "Manuscript");
   step = await counting(() => ask("alpha"));
@@ -87,13 +93,16 @@ async function run(server) {
   check(`a failure is reported as failed: ${step.answer.state}`, step.answer.state === "failed");
   check(`with no automatic second try: ${step.made.length} requests`, step.made.length === 5);
 
-  step = await counting(() => search("beta")); // 13 used
+  step = await counting(() => search("wordless")); // 13 used
   step = await counting(async () => {
-    const answer = await ask("beta");
-    await waitForBooks("beta");
+    const answer = await ask("wordless");
+    await waitForBooks("wordless");
     return answer;
   });
   check("the last 2 places in the minute can be used by the button", step.answer.status === 200 && step.made.length === 2);
+  // Made-up search "wordless": the text service fails (newspapers-stub.js).
+  const wordless = (await search("wordless")).body.results.find((r) => r.type === "Newspaper");
+  check("without its lines, a newspaper page is still shown", textRequests.includes("wordless") && wordless && !wordless.passage);
   step = await counting(() => ask("gamma"));
   check(`past 15 a minute, the button says busy: "${step.answer.body.error}"`, step.answer.status === 503 && /busy/.test(step.answer.body.error) && step.made.length === 0);
 
@@ -127,6 +136,7 @@ async function main() {
   server.stdout.on("data", (chunk) => {
     for (const line of String(chunk).split("\n")) {
       const [mark, time, format] = line.split(" ");
+      if (mark === "TEXT-REQUEST") textRequests.push(line.split(" ")[3]);
       if (mark === "LOC-REQUEST") requests.push({ time: Number(time), format });
       if (line.includes("Search site running")) started = true;
     }
