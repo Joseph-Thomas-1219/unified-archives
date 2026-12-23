@@ -157,6 +157,10 @@
     /* The lines of a newspaper page where the search words appear. */
     .passage { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--border); font-size: 0.95rem; line-height: 1.45; }
     .passage .note { display: block; font-size: 0.85rem; color: var(--muted); }
+    /* Phones: 5 lines at most. The first matched word is always near the start. */
+    @media (max-width: 599px) {
+      .passage .lines { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+    }
     .folder-note { font-style: italic; }
     footer { margin-top: 32px; font-size: 0.85rem; color: var(--muted); }
     .nara-notice { display: block; margin-top: 6px; }
@@ -1734,15 +1738,18 @@
       p.className = "passage";
       const note = document.createElement("span");
       note.className = "note";
-      note.textContent = "From this page, as read by a computer (expect misspellings):";
-      p.append(note, "“…");
+      note.textContent = "Computer-read text from this page (expect misspellings):";
+      const lines = document.createElement("span");
+      lines.className = "lines";
+      lines.append("“…");
       pieces.forEach((piece, i) => {
-        if (i % 2 === 0) return p.append(piece);
+        if (i % 2 === 0) return lines.append(piece);
         const mark = document.createElement("mark");
         mark.textContent = piece;
-        p.appendChild(mark);
+        lines.appendChild(mark);
       });
-      p.append("…”");
+      lines.append("…”");
+      p.append(note, lines);
       return p;
     }
 

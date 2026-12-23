@@ -308,7 +308,7 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
       // Answers with missing parts are kept only briefly, so a later search
       // tries again. Answers from archives whose terms say not to (noCache)
       // are never saved.
-      if (!source.noCache) saveToCache(key, answer, answer.incomplete || answer.passagesMissing ? INCOMPLETE_KEEP_MS : undefined);
+      if (!source.noCache) saveToCache(key, answer, answer.incomplete ? INCOMPLETE_KEEP_MS : undefined);
       noteProgress(key, "ready");
       warnIfDataLooksOdd(source, answer.results);
       return answer;
@@ -828,7 +828,7 @@ function searchLoc(query, range) {
 function searchLocSlow(query, range) {
   if (locIsBusy(LOC_SLOW_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
   return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, LOC_SLOW_LIMIT_MS, query, range).then(async (answer) => {
-    await addPassages([...answer.results, ...(answer.undatedResults || [])], query, answer);
+    await addPassages([...answer.results, ...(answer.undatedResults || [])], query);
     // Marked, so the page can count them when it adds them to the list.
     answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
     (answer.undatedResults || []).forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
@@ -838,7 +838,8 @@ function searchLocSlow(query, range) {
 
 // Newspaper pages are found by the words printed on them. This asks the
 // Library's text service for the lines around those words, and keeps them with
-// each page. An extra: if it fails, the pages are shown without their lines.
+// each page. An extra: if it fails, the pages are shown (and saved for an hour, like
+// any answer) without their lines, since searching again would cost far more.
 //
 // The text service has its own limit (150 requests a minute, apart from the 20
 // for searches). One search needs at most 4 requests here (20 newspaper pages, 5 at a
@@ -848,7 +849,7 @@ const PASSAGE_LIMIT_MS = 10000; // it usually answers in 2-5 seconds
 const PASSAGE_PAUSE_MS = 60 * 60 * 1000; // going over its limit blocks us for an hour
 let passagesPausedUntil = 0;
 
-async function addPassages(items, query, answer) {
+async function addPassages(items, query) {
   const pages = items.filter((item) => item.pageFile);
   if (pages.length === 0) return;
   const files = [...new Set(pages.map((item) => item.pageFile))];
@@ -857,7 +858,6 @@ async function addPassages(items, query, answer) {
     try {
       Object.assign(found, await askTextService(url));
     } catch (err) {
-      answer.passagesMissing = true; // kept only briefly, so a later search tries again
       console.warn(`Library of Congress: no newspaper passages this time (${err.message})`);
     }
   }));

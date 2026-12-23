@@ -1,0 +1,12 @@
+[
+  { "q": "pullman strike", "from": 1894, "to": 1894, "goal": "News, photos and documents of the 1894 railroad strike; Pullman cars and other strikes lower" },
+  { "q": "johnstown flood", "from": 1889, "to": 1889, "goal": "Reports and pictures of the 1889 flood and the relief that followed" },
+  { "q": "carrie nation", "goal": "The temperance activist: news, photos and her own writing; later plays and namesakes lower" },
+  { "q": "anti-lynching bill", "from": 1918, "to": 1922, "goal": "The Dyer bill: debates, petitions, NAACP papers and press coverage" },
+  { "q": "scopes trial", "from": 1925, "to": 1925, "goal": "The 1925 evolution trial at Dayton, Tennessee: coverage, photos and papers" },
+  { "q": "child labor mill", "from": 1900, "to": 1915, "goal": "Children working in mills: Hine's photos, reports and press coverage" },
+  { "q": "boll weevil", "goal": "The cotton pest: farm advice, reports, photos and songs" },
+  { "q": "zimmermann telegram", "from": 1917, "to": 1917, "goal": "The telegram itself and the 1917 reaction to it" },
+  { "q": "patent medicine", "goal": "Advertisements, labels and criticism of patent medicines; not patents in general" },
+  { "q": "san francisco earthquake relief", "from": 1906, "to": 1906, "goal": "Relief camps, money and supplies after the 1906 earthquake" }
+]

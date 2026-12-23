@@ -14,7 +14,8 @@ const TEXT_SERVICE = "https://tile.loc.gov/text-services/word-coordinates-servic
 // The service takes several pages at once, but one page it can't read spoils
 // the whole request, so we ask in small groups.
 const PAGES_PER_REQUEST = 5;
-const PASSAGE_LETTERS = 320; // about three lines on a card; the Library sends about 700
+const PASSAGE_LETTERS = 320; // about three lines on a wide screen; the Library sends about 700
+const MOST_LETTERS = 5000; // far more than it ever sends; keeps odd answers from slowing the site
 const LETTERS_BEFORE = 70; // of those, how many come before the first matched word
 
 // Where the scanned text of a search result's page is kept, or null. The
@@ -53,7 +54,7 @@ function readPassage(answer) {
   const snippet = answer && answer.relevant_snippet;
   if (typeof snippet !== "string") return null;
   // The Library marks matched words like this: [[tag]]parade[[/tag]]
-  const pieces = snippet.replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "").split(/\[\[tag\]\](.*?)\[\[\/tag\]\]/);
+  const pieces = snippet.slice(0, MOST_LETTERS).replace(/\s+/g, " ").replace(/^[ .]+|[ .]+$/g, "").split(/\[\[tag\]\](.*?)\[\[\/tag\]\]/);
   if (pieces.length < 3) return null; // nothing marked
   const counts = new Map(
     Object.entries(answer.searchTerms || {}).map(([word, places]) => [word, Array.isArray(places) ? places.length : 0])
@@ -79,7 +80,8 @@ function shorten(pieces) {
     let start = Math.max(0, first.start - LETTERS_BEFORE);
     let end = Math.min(text.length, start + PASSAGE_LETTERS);
     // Don't begin or end in the middle of a word.
-    if (start > 0) start = Math.min(first.start, text.indexOf(" ", start) + 1);
+    const space = text.indexOf(" ", start);
+    if (start > 0) start = space >= 0 && space < first.start ? space + 1 : first.start;
     if (end < text.length) end = Math.max(first.end, text.lastIndexOf(" ", end));
     const shown = matches.filter((m) => m.start >= start && m.end <= end);
     const different = new Set(shown.map((m) => m.word)).size;

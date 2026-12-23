@@ -123,6 +123,10 @@ async function run(server) {
   step = await counting(() => search("failing"));
   check("a fully saved search without books and newspapers doesn't count", step.answer.status === 200 && step.made.length === 0);
 
+  for (let i = 0; i < 6; i++) server.kill("SIGUSR2") && (await pause(50)); // six minutes later
+  step = await counting(() => search("wordless"));
+  check("pages without their lines are still saved six minutes later", step.answer.body.booksAndNewspapers === true && step.made.length === 0);
+
   const busiest = Math.max(...requests.map((r) => requests.filter((o) => o.time >= r.time && o.time < r.time + 60000).length));
   check(`never more than 15 Library requests in a minute (busiest: ${busiest})`, busiest <= 15);
 }

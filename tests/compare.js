@@ -13,6 +13,10 @@
 // instead, and see both orders at /tuning. The 10 new searches
 // (new-searches.json) are for one fair test at the end.
 //
+// Add "newspapers" to compare with the Library of Congress's books and
+// newspapers in the lists, as if their button had been pressed. It uses the 10
+// searches in newspaper-searches.json.
+//
 // It runs the real code in server.js, without starting the website. Stop the
 // site (npm start) first, so the two don't ask the Library of Congress at once.
 //
@@ -30,8 +34,10 @@ const lib = require("./judge-lib");
 const ROOT = path.join(__dirname, "..");
 const PORT = Number(process.env.JUDGE_PORT) || 3201;
 const RESULTS = path.join(__dirname, "results", "compare");
-const GAP_MS = 14000; // between searches: 3 Library requests each, 15 a minute allowed
-const SETS = { new: require("./new-searches.json"), old: require("./ranking-searches.json") };
+const withNewspapers = process.argv[3] === "newspapers";
+// Between searches: 3 Library requests each (5 with newspapers), 15 a minute allowed.
+const GAP_MS = withNewspapers ? 21000 : 14000;
+const SETS = { new: require(withNewspapers ? "./newspaper-searches.json" : "./new-searches.json"), old: require("./ranking-searches.json") };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Run some code as if it were a file in the site's main folder.
@@ -56,7 +62,7 @@ const end = serverCode.lastIndexOf("server.listen(");
 const rulesLine = 'const relevance = require("./relevance");';
 if (end < 0 || !serverCode.includes(rulesLine)) throw new Error("server.js has changed; compare.js needs updating.");
 const site = runCode("server.js", serverCode.slice(0, end).replace(rulesLine, "let relevance;") +
-  "\nmodule.exports = { SOURCES, searchAll, useRules: (r) => { relevance = r; } };");
+  "\nmodule.exports = { SOURCES, searchAll, searchKey, saveToCache, useRules: (r) => { relevance = r; } };");
 
 // Ask each archive only once per search, and keep its answer in memory.
 for (const source of site.SOURCES) {
@@ -83,12 +89,34 @@ function order(search, rules) {
   return job;
 }
 
+// Do what the books-and-newspapers button does: search them and save the
+// answer, which searchAll then includes. Kept a day, so judging can take a while.
+// False if they didn't all come through, even at the second try.
+async function addNewspapers(search) {
+  const range = { from: search.from || null, to: search.to || null };
+  const part = site.SOURCES.find((s) => s.partOf);
+  for (let i = 0; i < 2; i++) {
+    if (i) await sleep(30000);
+    try {
+      const answer = await part.search(search.q, range);
+      site.saveToCache(site.searchKey(part, search.q, range), answer, 24 * 60 * 60 * 1000);
+      const withoutLines = answer.results.filter((item) => item.pageFile && !item.passage).length;
+      if (withoutLines) console.warn(`${search.q}: ${withoutLines} newspaper pages came without their lines`);
+      return !answer.incomplete && !withoutLines;
+    } catch (err) {
+      console.warn(`${search.q}: books and newspapers failed (${err.message})`);
+    }
+  }
+  return false;
+}
+
 const changed = []; // the new searches whose top 10 differs between the rules
 let loaded = false;
 const ready = new Map(); // search key -> null, or an error
 async function fetchAll() {
   for (const search of tuningOnly ? SETS.old : SETS.new) {
     const started = Date.now();
+    const booksMissing = withNewspapers && !(await addNewspapers(search));
     let answer;
     for (let i = 0; i < 4; i++) {
       answer = await order(search, oldRules);
@@ -96,6 +124,7 @@ async function fetchAll() {
       await sleep(15000);
     }
     const missing = lib.missingArchives(answer);
+    if (booksMissing) missing.push("Library of Congress books and newspapers");
     ready.set(lib.searchKey(search), missing);
     console.log(`${search.q}: ${answer.results.length} results; missing: ${missing.join(", ") || "none"}`);
     await sleep(Math.max(0, started + GAP_MS - Date.now()));

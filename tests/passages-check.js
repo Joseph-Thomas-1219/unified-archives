@@ -26,6 +26,8 @@ const urls = passageUrls(files, "bonus & army");
 check("asks for 5 pages at a time", urls.map((u) => u.searchParams.getAll("segment").length).join() === "5,5,2");
 check("every page is asked for once", urls.flatMap((u) => u.searchParams.getAll("segment")).join() === files.join());
 check("odd characters in a search stay in the search", urls[0].searchParams.get("q") === "bonus & army");
+check("asks for the lines around the words, in the format newspapers use", urls.every((u) => u.searchParams.get("relevant_snippet") === "1" &&
+  u.searchParams.getAll("format").length === u.searchParams.getAll("segment").length && u.searchParams.getAll("format").every((f) => f === "alto_xml")));
 check("only the Library is asked", urls.every((u) => u.origin === "https://tile.loc.gov"));
 
 // ---------- Reading ----------
@@ -43,5 +45,56 @@ check("and doesn't cut words in half", got.passage.join("").trim().split(" ").ev
 got = read(`${"x".repeat(900)} ${tag("army")} ${"y".repeat(900)}`);
 check("a very long run without spaces still shows the match", matches(got.passage).join() === "army");
 
-console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
-process.exit(failures === 0 ? 0 : 1);
+got = read(`${"plain words ".repeat(30)}${"x".repeat(80)}${tag("army")} end`);
+check("a match at the end of a long run of letters keeps the passage short", got.passage.join("").length <= 330 && matches(got.passage).join() === "army");
+got = read(`${tag("army")} ${filler}${tag("army")} and ${tag("army")} ${filler}`);
+check("with the same words, it keeps the part with the most matches", matches(got.passage).length === 2);
+const began = Date.now();
+read(`${" .".repeat(200000)}${tag("army")}`);
+check("a huge odd answer doesn't slow the site", Date.now() - began < 200);
+
+// ---------- When the text service fails (server.js) ----------
+// server.js starts the website as soon as it is loaded, so this copies just the
+// part that asks for passages, and runs it with a made-up text service.
+const fs = require("fs");
+const path = require("path");
+const serverCode = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+const start = serverCode.indexOf("const PASSAGE_LIMIT_MS");
+const end = serverCode.indexOf("async function searchLocFormats(");
+function withTextService(service) {
+  const asked = [];
+  const fetch = async (url) => {
+    const pages = url.searchParams.getAll("segment");
+    asked.push(pages);
+    return service(pages);
+  };
+  const { addPassages } = new Function("fetch", "passageUrls", "readPassage", "withTimeLimit", "readJson", "USER_AGENT", "console",
+    serverCode.slice(start, end) + "\nreturn { addPassages };")(fetch, passageUrls, readPassage, (ms, work) => work(), (r) => r.json(), "check", { warn() {} });
+  return { addPassages, asked };
+}
+const newsPages = () => files.map((file) => ({ title: file, pageFile: file }));
+const good = (pages) => ({ ok: true, status: 200, json: async () => Object.fromEntries(pages.map((p) => [p, { relevant_snippet: `the ${tag("army")} came`, searchTerms: {} }])) });
+const bad = (status) => ({ ok: false, status });
+
+(async () => {
+  let items = newsPages();
+  await withTextService((pages) => (pages.includes(files[0]) ? bad(500) : good(pages))).addPassages(items, "army");
+  check("one failed group: the other pages keep their lines", items.filter((item) => item.passage).length === 7 && !items[0].passage);
+
+  const tired = withTextService(() => bad(429));
+  items = newsPages();
+  await tired.addPassages(items, "army");
+  const before = tired.asked.length;
+  await tired.addPassages(newsPages(), "army");
+  check("asked to slow down: the pages are kept, and the next search doesn't ask", items.length === 12 && before === 3 && tired.asked.length === before);
+
+  const none = withTextService(good);
+  await none.addPassages([{ title: "a book" }], "army");
+  check("nothing is asked when there are no newspaper pages", none.asked.length === 0);
+  finish();
+})();
+
+function finish() {
+  console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
+  process.exit(failures === 0 ? 0 : 1);
+}
