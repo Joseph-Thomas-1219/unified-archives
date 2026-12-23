@@ -116,7 +116,7 @@ const ready = new Map(); // search key -> null, or an error
 async function fetchAll() {
   for (const search of tuningOnly ? SETS.old : SETS.new) {
     const started = Date.now();
-    const booksMissing = withNewspapers && !(await addNewspapers(search));
+    const books = withNewspapers ? addNewspapers(search) : true; // asked at the same time
     let answer;
     for (let i = 0; i < 4; i++) {
       answer = await order(search, oldRules);
@@ -124,7 +124,7 @@ async function fetchAll() {
       await sleep(15000);
     }
     const missing = lib.missingArchives(answer);
-    if (booksMissing) missing.push("Library of Congress books and newspapers");
+    if (!(await books)) missing.push("Library of Congress books and newspapers");
     ready.set(lib.searchKey(search), missing);
     console.log(`${search.q}: ${answer.results.length} results; missing: ${missing.join(", ") || "none"}`);
     await sleep(Math.max(0, started + GAP_MS - Date.now()));

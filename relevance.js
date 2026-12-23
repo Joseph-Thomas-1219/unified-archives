@@ -2,8 +2,9 @@
 //
 // Each result gets points from a few signals, then the archives' lists are
 // merged fairly. Everything is computed from information the archives already
-// send with each result (title, subject headings, description, type, date),
-// so ranking adds no extra requests.
+// send with each result (title, subject headings, description, type, date, and
+// for newspaper pages the lines around your words), so ranking adds no extra
+// requests.
 //
 // The point values are all in WEIGHTS below. They were tuned on the six test
 // searches in tests/relevance-check.js, so change them there and re-run the
@@ -18,6 +19,9 @@ const WEIGHTS = {
   phraseInTitle: 3,
   phraseInDescription: 1.5, // near its start, where it says what the item is
   passingMention: 0.5, // further into a long description (see OPENING_WORDS)
+  // A newspaper page about the topic, not only a passing mention of it (see
+  // pageMentions). Pages that mention it more get more of this, up to all of it.
+  phraseOnPage: 1.5,
   // Share of your search words found in the title or subjects (0 to 1), times
   // this: those parts say what a record is ABOUT, wherever the words stand.
   // (With wordCoverage: 2 points for words in the headings, 1 for elsewhere.)
@@ -47,6 +51,20 @@ const WEIGHTS = {
 // shot list with one scene of munitions workers), so it doesn't make a strong
 // match. Short descriptions are all "opening".
 const OPENING_WORDS = 40;
+
+// A newspaper page holds thousands of words on dozens of subjects, so finding
+// yours there says little. A page counts as about the topic when the words
+// stand together AND each of them is printed at least PAGE_MENTIONS times. (A
+// report on "cattle rustling" has each word at least twice; a land
+// advertisement has "dust storm" once.) From PAGE_MENTIONS_FULL times, it gets
+// all of WEIGHTS.phraseOnPage.
+const PAGE_MENTIONS = 2;
+const PAGE_MENTIONS_FULL = 4;
+
+// The Library sends 20 newspaper pages, and for some searches most of them are
+// strong matches. Only the best few join the first round; the others compete on
+// points with the partial matches, so photos and letters aren't crowded out.
+const PAGES_IN_FIRST_ROUND = 3;
 
 // How far outside the core period (in years) a date can be before it counts as "outside".
 const PERIOD_MARGIN_YEARS = 15;
@@ -259,15 +277,42 @@ function readSearch(query) {
   return { topic: topic.length ? topic : all, genres, years };
 }
 
+// ---------- Newspaper pages ----------
+
+// How often a newspaper page mentions the topic: the count of whichever search
+// word is printed least, or 0 if that is below PAGE_MENTIONS or the words don't
+// stand together. `pageMatch` comes from the Library's text service (see
+// passages.js): the text around the words, and how many times each is on the
+// page. A one-word search has no words to stand together, so it always gets 0.
+function pageMentions(pageMatch, topic) {
+  if (!pageMatch || topic.length < 2) return 0;
+  const text = words(pageMatch.text).filter((w) => !SKIP_WORDS.has(w));
+  if (!containsPhrase(text, topic)) return 0;
+  const counted = topic.filter((w) => w.length > 1); // the Library doesn't count initials ("Ida B. Wells")
+  const least = Math.min(...counted.map((w) => timesOnPage(pageMatch, w)));
+  return least >= PAGE_MENTIONS ? least : 0;
+}
+
+// How many times a search word is on the page, in any of its forms
+// ("parade" and "parades").
+function timesOnPage(pageMatch, word) {
+  let times = 0;
+  for (const [printed, count] of pageMatch.counts) {
+    if (hasWord(new Set(words(printed)), word)) times += count;
+  }
+  return times;
+}
+
 // ---------- Scoring one result ----------
 
 // Returns the points for one result, its tier, and allWordsInTitleOrSubjects
 // (used by mergeFairly, see canFillFairShare). Tiers:
 //   "strong": your whole search phrase appears in its title, its subjects or the
-//             opening of its description (and it isn't a web page)
+//             opening of its description (and it isn't a web page), or it's a
+//             newspaper page about the topic (see pageMentions)
 //   "other":  some of your words appear, or the phrase only turns up far into
-//             a long description, or it's a newspaper page (those match
-//             inside their text, which the archives don't send us)
+//             a long description, or it's any other newspaper page
+//             (those are found by words inside their text)
 //   "weak":   none of your words appear anywhere we can see
 function scoreResult(item, search, position, listLength) {
   const titleWords = words(item.title);
@@ -298,6 +343,12 @@ function scoreResult(item, search, position, listLength) {
   if (inSubjects) score += WEIGHTS.phraseInSubjects;
   if (inTitle) score += WEIGHTS.phraseInTitle;
   if (inOpening) score += WEIGHTS.phraseInDescription;
+  const mentions = pageMentions(item.pageMatch, search.topic);
+  const aboutPage = mentions > 0;
+  if (aboutPage) {
+    score += WEIGHTS.phraseOnPage * Math.min(1, mentions / PAGE_MENTIONS_FULL);
+    score += WEIGHTS.wordCoverage; // all the words are on the page
+  }
   if (mentionedLater) score += WEIGHTS.passingMention;
   score += WEIGHTS.wordCoverage * coverage;
   score += WEIGHTS.wordsInHeadings * headingShare;
@@ -321,11 +372,11 @@ function scoreResult(item, search, position, listLength) {
 
   // Web pages describe sources rather than being sources, so even a perfect
   // title match doesn't put them in the top tier.
-  const phraseFound = inSubjects || inTitle || inOpening;
+  const phraseFound = inSubjects || inTitle || inOpening || aboutPage;
   let tier = "weak";
   if (phraseFound && !WEB_TYPES.has(item.type)) tier = "strong";
   else if (coverage > 0 || item.type === "Newspaper") tier = "other";
-  return { score, tier, allWordsInTitleOrSubjects, someWordInTitleOrSubjects };
+  return { score, tier, aboutPage, allWordsInTitleOrSubjects, someWordInTitleOrSubjects };
 }
 
 // ---------- The period signal ----------
@@ -347,6 +398,8 @@ function applyPeriod(items, range, typedYears) {
   };
   const yearsOf = (list) => list.map(middleYear).filter((y) => y != null).sort((a, b) => a - b);
 
+  // Newspaper pages don't count: a few of them, found only when a visitor asks,
+  // shouldn't change the period and so reorder everything else.
   const strong = items.filter((item) => item.tier === "strong");
   let years = yearsOf(strong.filter((item) => PERIOD_TYPES.has(item.type)));
   if (years.length < 4) years = yearsOf(strong); // not enough photos/manuscripts: use all strong matches
@@ -411,7 +464,8 @@ function fallbackCard(roundTwo) {
 
 // One archive's list, split into the three rounds:
 //   1. its strong matches, plus its best partial matches if it has fewer
-//      than FAIR_SHARE strong ones (so every archive shows up near the top)
+//      than FAIR_SHARE strong ones (so every archive shows up near the top).
+//      At most PAGES_IN_FIRST_ROUND newspaper pages; the others go to round 2
 //   2. strong matches held back from round 1, then the other partial matches.
 //      Held back: strong matches that lost so many points that they score
 //      below FAIR_SHARE_MIN_SCORE (a 2019 article for "mexican revolution"),
@@ -433,14 +487,18 @@ function splitIntoRounds(list) {
   const weak = list.filter((item) => item.tier === "weak" && !item.isFolder);
 
   const topStrong = strong.filter((item) => item.score >= FAIR_SHARE_MIN_SCORE && !item.farOutsidePeriod);
-  const heldBackStrong = strong.filter((item) => !topStrong.includes(item));
-  const promoted = other.filter(canFillFairShare).slice(0, Math.max(0, FAIR_SHARE - topStrong.length));
-  const restOther = other.filter((item) => !promoted.includes(item));
+  const firstPages = topStrong.filter((item) => item.aboutPage).slice(0, PAGES_IN_FIRST_ROUND);
+  const extraPages = strong.filter((item) => item.aboutPage && !firstPages.includes(item));
+  const firstRound = topStrong.filter((item) => !extraPages.includes(item));
+  const heldBackStrong = strong.filter((item) => !topStrong.includes(item) && !item.aboutPage);
+  const promoted = other.filter(canFillFairShare).slice(0, Math.max(0, FAIR_SHARE - firstRound.length));
+  const restOther = [...other.filter((item) => !promoted.includes(item)), ...extraPages]
+    .sort((a, b) => b.score - a.score);
   const okOther = restOther.filter((item) => item.score >= ROUND_TWO_MIN_SCORE);
   const poorOther = restOther.filter((item) => item.score < ROUND_TWO_MIN_SCORE);
 
   return [
-    [...topStrong, ...promoted],
+    [...firstRound, ...promoted],
     [...heldBackStrong, ...okOther],
     [...poorOther, ...weak],
     weakFolders,

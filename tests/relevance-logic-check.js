@@ -397,5 +397,45 @@ check("endings: the exact word scores higher than a related form",
   score({ title: "Recruitment office", type: "Image" }, recruit).score > score({ title: "Recruiting office", type: "Image" }, recruit).score);
 check("endings: a related form is never a phrase match (strong)", score({ title: "Recruiting office", type: "Image" }, recruit).tier === "other");
 
+// ---------- Newspaper pages ----------
+// The Library's text service says what is around the search words on a page,
+// and how often each is printed (see passages.js).
+const newsPage = (text, counts) => ({ title: "The Evening Star, page 5", type: "Newspaper", pageMatch: { text, counts: new Map(Object.entries(counts)) } });
+const rustling = relevance.readSearch("cattle rustling");
+const report = score(newsPage("charged with cattle rustling, Ed Carr turned state's evidence", { cattle: 10, rustling: 2 }), rustling);
+const longReport = score(newsPage("cattle rustling cases from the Larb hills", { cattle: 8, rustling: 5 }), rustling);
+const mention = score(newsPage("a story of cattle rustling and murder", { cattle: 1, rustling: 2 }), rustling);
+const spread = score(newsPage("cattle sold at market; the rustling of leaves", { cattle: 40, rustling: 9 }), rustling);
+const noPassage = score({ title: "The Evening Star, page 5", type: "Newspaper" }, rustling);
+check("newspapers: a page that repeats the words, side by side, is a strong match", report.tier === "strong" && report.aboutPage);
+check("newspapers: more mentions score higher", longReport.score > report.score);
+check("newspapers: a single mention isn't a strong match", mention.tier === "other");
+check("newspapers: words far apart aren't a strong match, however often they appear", spread.tier === "other");
+check("newspapers: a page without a passage ranks as before", noPassage.tier === "other" && noPassage.score === mention.score);
+check("newspapers: a record titled with the words still beats any page",
+  score({ title: "Cattle rustling", type: "Image" }, rustling).score > longReport.score);
+check("newspapers: one common word on a page isn't enough",
+  score(newsPage("the cattle came home", { cattle: 60 }), relevance.readSearch("cattle")).tier === "other");
+check("newspapers: plurals and small words don't matter",
+  score(newsPage("the boards of the health office", { boards: 1, board: 1, health: 3 }), relevance.readSearch("board of health")).tier === "strong");
+check("newspapers: initials the Library doesn't count are skipped",
+  score(newsPage("Miss Ida B. Wells spoke", { ida: 3, wells: 4, well: 2 }), relevance.readSearch("ida b wells")).tier === "strong");
+
+// The Library sends 20 pages at once: only the best 3 join the first round.
+const paperList = [
+  ...Array.from({ length: 6 }, (_, i) => ({ id: `page-${i}`, tier: "strong", score: 4 - i / 10, type: "Newspaper", aboutPage: true })),
+  { id: "photo", tier: "other", score: 3.85, type: "Image" },
+];
+const paperOrder = relevance.mergeFairly([relevance.sortByScore(paperList)], takeTurns).map((item) => item.id).join();
+check(`newspapers: 3 pages first, then the rest by points among the partial matches (${paperOrder})`,
+  paperOrder === "page-0,page-1,page-2,photo,page-3,page-4,page-5");
+// They help to guess the period, but can't outvote the records of a later topic.
+const modern = [
+  ...Array.from({ length: 40 }, (_, i) => ({ date: String(1966 + (i % 6)), tier: "strong", type: "Image", score: 8 })),
+  ...Array.from({ length: 10 }, () => ({ date: "1901-06-21", tier: "strong", type: "Newspaper", aboutPage: true, score: 4 })),
+];
+const modernCore = relevance.applyPeriod(modern, {});
+check(`newspapers: 10 pages about circus panthers don't move the Black Panther Party's period (${modernCore.start}-${modernCore.end})`, modernCore.start >= 1960);
+
 console.log(`\n${failures ? `${failures} check(s) failed.` : "All checks passed."}`);
 if (failures) process.exit(1);

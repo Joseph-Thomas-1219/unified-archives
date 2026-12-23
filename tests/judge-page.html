@@ -150,6 +150,7 @@ function draw(data) {
     text.append(
       make("div", `${i + 1}. ${item.title}`, "title"),
       make("div", [item.date || "no date", item.type || "type unknown", item.institution, item.source].filter(Boolean).join(" · "), "small"),
+      ...(item.passage ? [make("div", `“…${item.passage}…”`, "small")] : []), // the lines of a newspaper page
       webLink(item.link, "Open the original"),
     );
     const bar = make("div");

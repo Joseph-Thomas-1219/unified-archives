@@ -125,6 +125,7 @@ function topResults(data, search, answer) {
       source: String(r.source || ""),
       thumbnail: webAddress(r.thumbnail),
       link: webAddress(r.link),
+      passage: Array.isArray(r.passage) ? r.passage.join("") : "", // the lines of a newspaper page
     };
     item.verdict = (canSave(item) && known[item.link]) || null;
     return item;
