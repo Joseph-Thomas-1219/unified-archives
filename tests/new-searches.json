@@ -1,0 +1,12 @@
+[
+  { "q": "underground railroad", "goal": "Sources on enslaved people escaping and those who helped them; subways and railway companies lower" },
+  { "q": "erie canal map", "goal": "Maps of the Erie Canal and its route" },
+  { "q": "frederick douglass letters", "goal": "Letters to and from Douglass, then other papers of his; places named after him lower" },
+  { "q": "cherokee removal", "from": 1830, "to": 1840, "goal": "Letters, treaties, reports and petitions about the removal" },
+  { "q": "civil war nurses", "goal": "Photos, letters, diaries and records of Civil War nurses; nurses in other wars lower" },
+  { "q": "chinese immigration", "from": 1880, "to": 1900, "goal": "Exclusion-era cartoons, case files, reports and photos" },
+  { "q": "paris commune", "from": 1871, "to": 1871, "goal": "Photos, posters, prints and newspapers from the Commune" },
+  { "q": "dust bowl migrants", "goal": "1930s photos, recordings and documents about the migrants" },
+  { "q": "bracero program", "goal": "Photos, contracts, oral histories and government records of the program (1942-1964)" },
+  { "q": "berlin wall", "from": 1961, "to": 1961, "goal": "Photos, films and documents from the year the Wall went up" }
+]
