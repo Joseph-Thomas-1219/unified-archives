@@ -442,8 +442,11 @@ check("newspapers: but the best pages do help to find the period", relevance.app
 check("newspapers: a search made only of initials doesn't lift every page",
   score(newsPage("the I. W. W. met", {}), relevance.readSearch("i w w")).tier === "other");
 check("newspapers: a page named after the search gets its words' points once",
-  score({ ...newsPage("the Evening Star, evening star", { evening: 9, star: 9 }), title: "x" }, relevance.readSearch("evening star")).score -
-  longReport.score < 0.001);
+  (() => {
+    const page = { ...newsPage("the Evening Star, evening star", { evening: 9, star: 9 }), title: "Evening Star (Washington, D.C.), July 13, 1894" };
+    const points = (item) => score(item, relevance.readSearch("evening star")).score;
+    return Math.abs(points(page) - points({ ...page, pageMatch: undefined }) - 1.5) < 0.001; // only phraseOnPage is added
+  })());
 const shareOrder = relevance.mergeFairly([relevance.sortByScore([...paperList.slice(0, 3),
   { id: "parade-photo", tier: "other", score: 3.5, type: "Image", allWordsInTitleOrSubjects: true }, ...paperList.slice(3)])], takeTurns).map((item) => item.id);
 check("newspapers: pages don't take the places kept for good photos", shareOrder.indexOf("parade-photo") === 3);

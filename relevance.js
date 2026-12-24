@@ -466,7 +466,8 @@ function fallbackCard(roundTwo) {
 // One archive's list, split into the three rounds:
 //   1. its strong matches, plus its best partial matches if it has fewer
 //      than FAIR_SHARE strong ones (so every archive shows up near the top).
-//      At most PAGES_IN_FIRST_ROUND newspaper pages; the others go to round 2
+//      Of the newspaper pages that are strong because of their lines, at most
+//      PAGES_IN_FIRST_ROUND; the others go to round 2
 //   2. strong matches held back from round 1, then the other partial matches.
 //      Held back: strong matches that lost so many points that they score
 //      below FAIR_SHARE_MIN_SCORE (a 2019 article for "mexican revolution"),

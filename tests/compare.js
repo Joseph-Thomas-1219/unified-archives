@@ -68,6 +68,7 @@ const site = runCode("server.js", serverCode.slice(0, end).replace(rulesLine, "l
 for (const source of site.SOURCES) {
   const ask = source.search.bind(source);
   const kept = new Map();
+  source.forget = (query, range) => kept.delete(JSON.stringify([query, range])); // so it can be asked again
   source.search = (query, range) => {
     const key = JSON.stringify([query, range]);
     if (!kept.has(key)) {
@@ -95,14 +96,20 @@ function order(search, rules) {
 async function addNewspapers(search) {
   const range = { from: search.from || null, to: search.to || null };
   const part = site.SOURCES.find((s) => s.partOf);
+  let mostLines = -1; // newspaper pages with their lines, in the best answer so far
   for (let i = 0; i < 2; i++) {
     if (i) await sleep(30000);
     try {
       const answer = await part.search(search.q, range);
-      site.saveToCache(site.searchKey(part, search.q, range), answer, 24 * 60 * 60 * 1000);
+      const withLines = answer.results.filter((item) => item.passage).length;
+      if (withLines > mostLines) {
+        mostLines = withLines;
+        site.saveToCache(site.searchKey(part, search.q, range), answer, 24 * 60 * 60 * 1000);
+      }
       const withoutLines = answer.results.filter((item) => item.pageFile && !item.passage).length;
       if (withoutLines) console.warn(`${search.q}: ${withoutLines} newspaper pages came without their lines`);
-      if (!answer.incomplete && !withoutLines) return true; // otherwise try once more
+      if (!answer.incomplete && !withoutLines) return true;
+      part.forget(search.q, range); // try once more
     } catch (err) {
       console.warn(`${search.q}: books and newspapers failed (${err.message})`);
     }
