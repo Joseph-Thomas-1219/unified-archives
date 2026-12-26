@@ -61,10 +61,33 @@ async function patience(site) {
   check("and the page is told the site keeps trying", lateNames(last.data) === "Library of Congress" && /keep trying/.test(last.data.stillComing[0].message));
 }
 
+// One small fault doesn't cost an archive's other results.
+async function smallFaults(site) {
+  const shown = (list, source) => list.results.filter((r) => r.source === source).reduce((n, r) => n + 1 + (r.similarCount || 0), 0);
+  for (const years of ["", "&from=1900&to=1920"]) {
+    const odd = await site.search("oddrecords", years);
+    const counts = ["DPLA", "Library of Congress", "Europeana", "National Archives"].map((source) => `${source} ${shown(odd, source)}`);
+    check(`odd records${years ? " in a search with years" : ""}: every archive's good ones are still shown (${counts.join(", ")})`,
+      odd.problems.length === 0 && shown(odd, "DPLA") >= 8 && shown(odd, "Library of Congress") === 27 && // with the 3 whose "part of" is text, not a list
+     
+      shown(odd, "Europeana") >= 8 && shown(odd, "National Archives") >= 8);
+  }
+  check("skipped records are noted in the log", /skipped \d records? that couldn't be read/.test(site.log()));
+
+  const photos = await site.search("photosfail");
+  check(`part of the Library fails: the rest is shown (${shown(photos, "Library of Congress")})`, shown(photos, "Library of Congress") === 20);
+  check("and the page says what is missing", photos.notes.some((n) => /Library of Congress's photos didn't come through/.test(n)));
+
+  const page = await site.search("pagefails", "&from=1900&to=1920");
+  check(`one page of Europeana fails: the others are shown (${shown(page, "Europeana")})`, shown(page, "Europeana") === 40);
+  check("and the page says some may be missing", page.problems.length === 0 && page.notes.some((n) => /Part of Europeana's results/.test(n)));
+}
+
 // Each part has its own server, so they can run at the same time.
 const PARTS = [
   [firstList, 3171],
   [slowQuickArchive, 3172],
+  [smallFaults, 3174],
   [patience, 3173, { TEST_SPEED: "10" }],
 ];
 Promise.all(PARTS.map(async ([part, port, settings]) => {

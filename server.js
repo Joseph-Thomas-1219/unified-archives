@@ -116,6 +116,34 @@ function safeLink(url) {
   return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
 }
 
+// The parts of a tidied record that the rest of the site expects to be text
+// (or null). Numbers are turned into text; anything else is dropped.
+const TEXT_PARTS = ["title", "date", "type", "institution", "rights", "collection", "description", "creator"];
+function onlyText(item) {
+  for (const part of TEXT_PARTS) {
+    const value = item[part];
+    if (value != null && typeof value !== "string") item[part] = typeof value === "number" ? String(value) : null;
+  }
+  item.title = item.title || "Untitled";
+  return item;
+}
+
+// Tidy every record in an archive's answer with `clean`. A record that is
+// missing or garbled is skipped, so it can't cost us the archive's other results.
+function cleanAll(archive, records, clean) {
+  const items = [];
+  let skipped = 0;
+  for (const record of Array.isArray(records) ? records : []) {
+    try {
+      items.push(onlyText(clean(record)));
+    } catch {
+      skipped += 1;
+    }
+  }
+  if (skipped) console.warn(`${archive}: skipped ${skipped} record${skipped === 1 ? "" : "s"} that couldn't be read`);
+  return items;
+}
+
 // Give up on a request after `ms` milliseconds, no matter what it's doing.
 // Why our own timer: Node's built-in AbortSignal.timeout() fired almost five
 // minutes late when loc.gov never answered (a 10-second limit gave up after
@@ -478,7 +506,7 @@ async function searchDplaOnce(query, type, count) {
   const data = await dplaRequest({ q: query, page_size: count, "sourceResource.type": type });
   return {
     total: data.count || 0,
-    results: (data.docs || []).map(cleanDplaItem),
+    results: cleanAll("DPLA", data.docs, cleanDplaItem),
   };
 }
 
@@ -535,7 +563,7 @@ async function searchDplaByDate(query, range) {
   );
   const otherPages = otherAnswers.filter((a) => a.status === "fulfilled").map((a) => a.value);
   let failedRequests = otherAnswers.length - otherPages.length;
-  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.docs || []);
+  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.docs || []).filter(Boolean);
   const checkedAll = downloaded.length >= totalMatches;
 
   // Too many matches to check them all: also use DPLA's own date filter,
@@ -551,7 +579,7 @@ async function searchDplaByDate(query, range) {
         "sourceResource.date.after": range.from,
         "sourceResource.date.before": range.to,
       });
-      fromDplaFilter = filtered.docs || [];
+      fromDplaFilter = (filtered.docs || []).filter(Boolean);
     } catch (err) {
       failedRequests += 1; // optional extra; carry on with what we have
       console.error("DPLA's date-filtered request failed:", err.message);
@@ -562,17 +590,15 @@ async function searchDplaByDate(query, range) {
     );
   }
   if (failedRequests > 0) {
-    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Searching again in a minute may include them.");
+    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Searching again in a few minutes may include them.");
   }
 
   // Keep each item once, read its date, and sort it into the range or not.
   const seen = new Set();
   const inRange = [];
   const undatedItems = [];
-  for (const raw of [...downloaded, ...fromDplaFilter]) {
-    if (seen.has(raw.id)) continue;
-    seen.add(raw.id);
-    const item = cleanDplaItem(unflatten(raw));
+  const unique = [...downloaded, ...fromDplaFilter].filter((raw) => !seen.has(raw.id) && seen.add(raw.id));
+  for (const item of cleanAll("DPLA", unique, (raw) => cleanDplaItem(unflatten(raw)))) {
     const verdict = fitsRange(item.date, range);
     if (verdict === null) undatedItems.push(item);
     else if (verdict) inRange.push(item);
@@ -599,7 +625,7 @@ async function searchDplaByDate(query, range) {
     undated: undatedItems.length,
     undatedResults,
     notes,
-    incomplete: failedRequests > 0, // not saved in the cache, so the next search tries again
+    incomplete: failedRequests > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
   };
 }
 
@@ -720,14 +746,14 @@ function cleanLocDate(text) {
 // own label rather than "Image".
 function locType(r) {
   const formats = textList(r.original_format).map((f) => f.toLowerCase());
-  if ((r.partof || []).some((p) => typeof p === "string" && /card catalog/i.test(p))) return "Catalog card";
+  if (textList(r.partof).some((p) => /card catalog/i.test(p))) return "Catalog card";
   if (formats.includes("book")) return "Book";
   return typeLabel(r.original_format, LOC_TYPES);
 }
 
 function cleanLocItem(r) {
   const item = r.item || {};
-  const division = (r.partof || []).find((p) => typeof p === "string" && p.includes("division"));
+  const division = textList(r.partof).find((p) => p.includes("division"));
   const rights = first(item.rights_advisory) || first(item.rights) || first(r.rights) || null;
   const thumb = safeLink(r.image_url);
   const rawTitle = tidyTitle(first(r.title)) || "Untitled";
@@ -783,9 +809,7 @@ function cleanLocItem(r) {
 // The collection an item belongs to, from the Library's "partof" list
 // (which mixes divisions and collections): "look collection" -> "Look Collection".
 function locCollection(r) {
-  const name = (r.partof || []).find(
-    (p) => typeof p === "string" && p.includes("collection") && !p.includes("division")
-  );
+  const name = textList(r.partof).find((p) => p.includes("collection") && !p.includes("division"));
   return name ? titleCase(name) : null;
 }
 
@@ -824,7 +848,13 @@ function locFormatUrl(format, query, range, perFormat) {
 function searchLoc(query, range) {
   // Check for room for all three at once, so a search isn't left half done.
   if (locIsBusy(LOC_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range);
+  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range).then((answer) => {
+    if (answer.missing.length > 0) {
+      answer.notes = [`The Library of Congress's ${answer.missing.join(" and ")} didn't come through this time, so they are missing from this list. ` +
+        "Searching again in a few minutes may include them."];
+    }
+    return answer;
+  });
 }
 
 // Books and newspapers, asked for with their button. Since the visitor asked,
@@ -892,12 +922,13 @@ async function searchLocFormats(formats, perFormat, query, range) {
   // Only when every part failed is it a failure; otherwise show what came back.
   if (worked.length === 0) throw failed[0].reason;
   failed.forEach((a) => console.warn(`Library of Congress: one of its searches failed (${a.reason.message})`));
+  const missing = formats.filter((_, i) => answers[i].status === "rejected"); // e.g. ["photos"]
 
   // Take turns between the kinds of material (see takeTurns, below), so each
   // gets a fair share. The same item can turn up in two lists (a map in a
   // manuscript collection), so keep only the first.
   const seen = new Set();
-  let results = takeTurns(worked.map((data) => (data.results || []).map(cleanLocItem)))
+  let results = takeTurns(worked.map((data) => cleanAll("Library of Congress", data.results, cleanLocItem)))
     .filter((item) => {
       const key = item.link || item.title;
       if (seen.has(key)) return false;
@@ -923,7 +954,8 @@ async function searchLocFormats(formats, perFormat, query, range) {
     results,
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
-    incomplete: failed.length > 0, // not saved in the cache, so the next search tries again
+    incomplete: missing.length > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
+    missing,
   };
 }
 
@@ -1035,7 +1067,7 @@ async function searchEuropeana(query, range) {
   const data = await europeanaRequest({ query, rows: RESULTS_PER_SOURCE, profile: "standard" });
   return {
     total: data.totalResults || 0,
-    results: (data.items || []).map(cleanEuropeanaItem),
+    results: cleanAll("Europeana", data.items, cleanEuropeanaItem),
   };
 }
 
@@ -1049,36 +1081,45 @@ async function searchEuropeanaByDate(query, range) {
   const firstPage = await page(1);
   const totalMatches = firstPage.totalResults || 0;
   const pageCount = Math.min(EUROPEANA_DOWNLOAD_PAGES, Math.ceil(totalMatches / EUROPEANA_PAGE_SIZE));
-  const otherPages = await Promise.all(
+  // As with DPLA: if one of the other pages fails, keep the pages that worked.
+  const otherAnswers = await Promise.allSettled(
     Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
   );
-  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.items || []);
+  const otherPages = otherAnswers.filter((a) => a.status === "fulfilled").map((a) => a.value);
+  let failedRequests = otherAnswers.length - otherPages.length;
+  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.items || []).filter(Boolean);
 
   // Too many matches to check them all: also add Europeana's own year filter,
   // which reaches further for records that do have a year.
   const notes = [];
   let fromEuropeanaFilter = [];
   if (downloaded.length < totalMatches) {
-    const filtered = await europeanaRequest({
-      query,
-      rows: EUROPEANA_PAGE_SIZE,
-      profile: "standard",
-      qf: `YEAR:[${range.from || "*"} TO ${range.to || "*"}]`,
-    });
-    fromEuropeanaFilter = filtered.items || [];
+    try {
+      const filtered = await europeanaRequest({
+        query,
+        rows: EUROPEANA_PAGE_SIZE,
+        profile: "standard",
+        qf: `YEAR:[${range.from || "*"} TO ${range.to || "*"}]`,
+      });
+      fromEuropeanaFilter = (filtered.items || []).filter(Boolean);
+    } catch (err) {
+      failedRequests += 1; // optional extra; carry on with what we have
+      console.error("Europeana's date-filtered request failed:", err.message);
+    }
     notes.push(
       `Europeana has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
         `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
     );
   }
+  if (failedRequests > 0) {
+    notes.push("Part of Europeana's results couldn't be downloaded just now, so some dated Europeana items may be missing. Searching again in a few minutes may include them.");
+  }
 
   const seen = new Set();
   const inRange = [];
   const undatedItems = [];
-  for (const raw of [...downloaded, ...fromEuropeanaFilter]) {
-    if (seen.has(raw.id)) continue;
-    seen.add(raw.id);
-    const item = cleanEuropeanaItem(raw);
+  const unique = [...downloaded, ...fromEuropeanaFilter].filter((raw) => !seen.has(raw.id) && seen.add(raw.id));
+  for (const item of cleanAll("Europeana", unique, cleanEuropeanaItem)) {
     const verdict = fitsRange(item.date, range);
     if (verdict === null) undatedItems.push(item);
     else if (verdict) inRange.push(item);
@@ -1090,6 +1131,7 @@ async function searchEuropeanaByDate(query, range) {
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
     notes,
+    incomplete: failedRequests > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
   };
 }
 
@@ -1325,10 +1367,8 @@ async function searchNara(query, range) {
   });
   // The answer comes wrapped: { body: { hits: { total, hits: [...] } }, ... }
   const hits = ((data && data.body) || data || {}).hits || {};
-  let results = (hits.hits || [])
-    .map((hit) => hit && hit._source && hit._source.record)
-    .filter(Boolean)
-    .map(cleanNaraItem);
+  const records = (hits.hits || []).map((hit) => hit && hit._source && hit._source.record);
+  let results = cleanAll("National Archives", records, cleanNaraItem);
 
   // Double-check with the same year reader the other archives use, so all
   // archives follow one rule. Items without a usable date are kept aside.
