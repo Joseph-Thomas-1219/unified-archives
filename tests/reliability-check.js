@@ -51,15 +51,26 @@ async function slowQuickArchive(site) {
   check("and the whole list has it", from(lines[1].data, "National Archives") > 0);
 }
 
+// The Library is given up to 60 seconds. (This part runs 10 times faster.)
+async function patience(site) {
+  const { lines } = await site.getLines("/api/search?q=library40&early=1");
+  check("a Library that takes 40 seconds is still waited for", lines.length === 2 && from(lines[1].data, "Library of Congress") > 0);
+  const stuck = await site.getLines("/api/search?q=libraryhangs&early=1");
+  const last = stuck.lines[1];
+  check(`one that never answers doesn't hold the page for more than 75 seconds (${last.ms / 100} s)`, last.ms > 6000 && last.ms < 8000);
+  check("and the page is told the site keeps trying", lateNames(last.data) === "Library of Congress" && /keep trying/.test(last.data.stillComing[0].message));
+}
+
 // Each part has its own server, so they can run at the same time.
 const PARTS = [
   [firstList, 3171],
   [slowQuickArchive, 3172],
+  [patience, 3173, { TEST_SPEED: "10" }],
 ];
-Promise.all(PARTS.map(async ([part, port]) => {
+Promise.all(PARTS.map(async ([part, port, settings]) => {
   let site;
   try {
-    site = await startSite(port);
+    site = await startSite(port, settings);
     await part(site);
   } catch (err) {
     check(`${part.name} ran to the end (${err.message})`, false);

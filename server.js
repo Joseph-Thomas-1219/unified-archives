@@ -636,9 +636,10 @@ function unflatten(flat) {
 //   - after a "too many requests" answer (429), we leave loc.gov alone for a while.
 const LOC_PER_MINUTE = 15; // below the Library's 20, to leave some room
 const LOC_GAP_MS = 1000;
-// How long one request may run. The per-format searches we use (photos,
-// manuscripts, maps) usually answer within 20 seconds.
-const LOC_HARD_LIMIT_MS = 30000;
+// How long one request may run. Searches the Library hasn't seen recently have
+// taken 41 seconds (photos), 32 (manuscripts) and 44 (books) and still worked.
+// Nobody waits for it: the other archives' results are already on the page.
+const LOC_HARD_LIMIT_MS = 60000;
 const LOC_PAUSE_MS = 10 * 60 * 1000; // how long to leave loc.gov alone after a 429
 const LOC_BUSY = "The Library of Congress is busy right now. Try again in a few minutes to include its results.";
 let locLine = Promise.resolve(); // requests wait here for their start time
@@ -665,7 +666,7 @@ function temporary(err) {
 
 // Waits for its start time, then asks the Library and returns its answer (the JSON).
 // The time limit starts when the request starts, and covers reading the answer too.
-function politeLocRequest(url, timeLimitMs = LOC_HARD_LIMIT_MS) {
+function politeLocRequest(url) {
   if (locIsBusy(1)) {
     return Promise.reject(friendlyError(LOC_BUSY));
   }
@@ -683,7 +684,7 @@ function politeLocRequest(url, timeLimitMs = LOC_HARD_LIMIT_MS) {
     // loc.gov may have asked us to slow down while this request waited in line.
     if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
     const startedAt = Date.now();
-    return withTimeLimit(timeLimitMs, async (signal) => {
+    return withTimeLimit(LOC_HARD_LIMIT_MS, async (signal) => {
       const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       if (response.status === 429) {
         locPausedUntil = Date.now() + LOC_PAUSE_MS;
@@ -791,18 +792,17 @@ function locCollection(r) {
 // The Library's all-in-one search (loc.gov/search/) also searches millions of
 // newspaper pages word by word, so it often takes 30-45 seconds and then
 // fails (503). Its searches for one kind of material are faster (usually
-// 3-20 seconds for a new search), so we ask for these three separately, at
+// 3-40 seconds for a new search), so we ask for these three separately, at
 // the same time, and mix them.
 const LOC_FORMATS = ["photos", "manuscripts", "maps"];
 
-// Books (10-20 seconds) and newspapers (about 35 seconds) are slower, and
+// Books and newspapers (each about 35-60 seconds) are slower, and
 // their 2 requests would use up the Library's limit sooner, so they are
 // searched only when a visitor asks, with a button under the results
 // (see handleNewspaperSearch).
 // Fewer of each, so old newspaper pages don't crowd out everything else.
 const LOC_SLOW_FORMATS = ["books", "newspapers"];
 const LOC_SLOW_PER_FORMAT = 20;
-const LOC_SLOW_LIMIT_MS = 60000;
 
 function locFormatUrl(format, query, range, perFormat) {
   const url = new URL(`https://www.loc.gov/${format}/`);
@@ -824,14 +824,14 @@ function locFormatUrl(format, query, range, perFormat) {
 function searchLoc(query, range) {
   // Check for room for all three at once, so a search isn't left half done.
   if (locIsBusy(LOC_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, LOC_HARD_LIMIT_MS, query, range);
+  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range);
 }
 
 // Books and newspapers, asked for with their button. Since the visitor asked,
 // it only needs room in this minute for its own two requests.
 function searchLocSlow(query, range) {
   if (locIsBusy(LOC_SLOW_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, LOC_SLOW_LIMIT_MS, query, range).then(async (answer) => {
+  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, query, range).then(async (answer) => {
     await addPassages([...answer.results, ...(answer.undatedResults || [])], query);
     // Marked, so the page can count them when it adds them to the list.
     answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
@@ -883,9 +883,9 @@ async function askTextService(url) {
   });
 }
 
-async function searchLocFormats(formats, perFormat, timeLimitMs, query, range) {
+async function searchLocFormats(formats, perFormat, query, range) {
   const answers = await Promise.allSettled(
-    formats.map((format) => politeLocRequest(locFormatUrl(format, query, range, perFormat), timeLimitMs))
+    formats.map((format) => politeLocRequest(locFormatUrl(format, query, range, perFormat)))
   );
   const worked = answers.filter((a) => a.status === "fulfilled").map((a) => a.value);
   const failed = answers.filter((a) => a.status === "rejected");
