@@ -74,4 +74,4 @@ function folderLabel(pageCount) {
   return pageCount >= 100 ? "Folder of many pages" : `Folder of ${pageCount} pages`;
 }
 
-module.exports = { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, titleCaseName, folderLabel };
+module.exports = { looksLikeFileCode, splitLongTitle, rewriteNewspaperTitle, folderLabel };

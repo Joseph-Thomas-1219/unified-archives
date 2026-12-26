@@ -144,6 +144,39 @@ function cleanAll(archive, records, clean) {
   return items;
 }
 
+// The list with each thing only once. keyOf says what makes two things the same.
+// seen: what has been kept already, when several lists share one memory.
+function keepOnce(list, keyOf, seen = new Set()) {
+  return list.filter((thing) => {
+    const key = keyOf(thing);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+const itemKey = (item) => item.link || item.title;
+
+// Sort items by their dates: those that fit the years asked for, and those
+// without a readable date (kept aside). The rest are left out. Every archive
+// uses this, so all follow one rule. With no years asked for, every item fits.
+function sortByYears(items, range) {
+  if (!range.from && !range.to) return { inRange: items, undatedItems: [] };
+  const verdicts = items.map((item) => fitsRange(item.date, range)); // true, false, or null: can't tell
+  return {
+    inRange: items.filter((_, i) => verdicts[i] === true),
+    undatedItems: items.filter((_, i) => verdicts[i] === null),
+  };
+}
+
+// A web address with search settings added; empty settings are skipped.
+function addressWith(base, settings) {
+  const url = new URL(base);
+  for (const [name, value] of Object.entries(settings)) {
+    if (value != null) url.searchParams.set(name, value);
+  }
+  return url;
+}
+
 // Give up on a request after `ms` milliseconds, no matter what it's doing.
 // Why our own timer: Node's built-in AbortSignal.timeout() fired almost five
 // minutes late when loc.gov never answered (a 10-second limit gave up after
@@ -482,25 +515,13 @@ async function searchDpla(query, range) {
 // Then take turns: main #1, text #1, sound #1, film #1, main #2, ...
 function mixTypes(lists) {
   const seen = new Set();
-  const unique = lists.map((list) =>
-    list.filter((item) => {
-      const key = item.link || item.title;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-  );
-  return takeTurns(unique);
+  return takeTurns(lists.map((list) => keepOnce(list, itemKey, seen)));
 }
 
 // One request to DPLA. "params" are the search settings; empty ones are skipped.
 async function dplaRequest(params, ids = null) {
   // With `ids` ("a,b,c"), DPLA gives just those items.
-  const url = new URL("https://api.dp.la/v2/items" + (ids ? "/" + ids : ""));
-  for (const [name, value] of Object.entries(params)) {
-    if (value != null) url.searchParams.set(name, value);
-  }
-  url.searchParams.set("api_key", DPLA_KEY);
+  const url = addressWith("https://api.dp.la/v2/items" + (ids ? "/" + ids : ""), { ...params, api_key: DPLA_KEY });
 
   return withTimeLimit(TIMEOUT_MS, async (signal) => {
     const response = await fetch(url, { signal });
@@ -607,16 +628,9 @@ async function searchDplaByDate(query, range) {
     notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Searching again in a few minutes may include them.");
   }
 
-  // Keep each item once, read its date, and sort it into the range or not.
-  const seen = new Set();
-  const inRange = [];
-  const undatedItems = [];
-  const unique = [...downloaded, ...fromDplaFilter].filter((raw) => !seen.has(raw.id) && seen.add(raw.id));
-  for (const item of cleanAll("DPLA", unique, (raw) => cleanDplaItem(unflatten(raw)))) {
-    const verdict = fitsRange(item.date, range);
-    if (verdict === null) undatedItems.push(item);
-    else if (verdict) inRange.push(item);
-  }
+  // Keep each item once, then sort them by their dates.
+  const unique = keepOnce([...downloaded, ...fromDplaFilter], (raw) => raw.id);
+  const { inRange, undatedItems } = sortByYears(cleanAll("DPLA", unique, (raw) => cleanDplaItem(unflatten(raw))), range);
 
   // (The thumbnail addresses here still need the Calisphere fix, below.)
   const idByThumbnail = new Map([...downloaded, ...fromDplaFilter].map((raw) => [raw["object"], raw.id]));
@@ -725,7 +739,7 @@ function politeLocRequest(url) {
   // The line only spaces out the start times; it doesn't wait for answers.
   const myStart = locLine.then(async () => {
     const wait = lastLocRequest + LOC_GAP_MS - Date.now();
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (wait > 0) await pause(wait);
     lastLocRequest = Date.now();
     locWaiting -= 1;
     locStarts.push(lastLocRequest);
@@ -965,31 +979,14 @@ async function searchLocFormats(formats, perFormat, query, range, have = new Map
   // Take turns between the kinds of material (see takeTurns, below), so each
   // gets a fair share. The same item can turn up in two lists (a map in a
   // manuscript collection), so keep only the first.
-  const seen = new Set();
-  let results = takeTurns(worked.map((part) => part.items))
-    .filter((item) => {
-      const key = item.link || item.title;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, RESULTS_PER_SOURCE);
+  const mixed = keepOnce(takeTurns(worked.map((part) => part.items)), itemKey).slice(0, RESULTS_PER_SOURCE);
+  // The Library has already filtered by date; this double-checks.
+  const { inRange, undatedItems } = sortByYears(mixed, range);
   const total = worked.reduce((sum, part) => sum + part.total, 0);
-
-  // Double-check with the same year reader DPLA uses, so both archives
-  // follow one rule. Items without a readable date are kept aside.
-  const undatedItems = [];
-  if (range.from || range.to) {
-    results = results.filter((item) => {
-      const verdict = fitsRange(item.date, range);
-      if (verdict === null) undatedItems.push(item);
-      return verdict === true;
-    });
-  }
 
   return {
     total,
-    results,
+    results: inRange,
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
     incomplete: missing.length > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
@@ -1085,10 +1082,7 @@ function cleanEuropeanaItem(item) {
 }
 
 async function europeanaRequest(params) {
-  const url = new URL("https://api.europeana.eu/record/v2/search.json");
-  for (const [name, value] of Object.entries(params)) {
-    if (value != null) url.searchParams.set(name, value);
-  }
+  const url = addressWith("https://api.europeana.eu/record/v2/search.json", params);
   return withTimeLimit(TIMEOUT_MS, async (signal) => {
     const response = await fetch(url, { headers: { "X-Api-Key": EUROPEANA_KEY }, signal });
     if (response.status === 401 || response.status === 403) {
@@ -1155,15 +1149,8 @@ async function searchEuropeanaByDate(query, range) {
     notes.push("Part of Europeana's results couldn't be downloaded just now, so some dated Europeana items may be missing. Searching again in a few minutes may include them.");
   }
 
-  const seen = new Set();
-  const inRange = [];
-  const undatedItems = [];
-  const unique = [...downloaded, ...fromEuropeanaFilter].filter((raw) => !seen.has(raw.id) && seen.add(raw.id));
-  for (const item of cleanAll("Europeana", unique, cleanEuropeanaItem)) {
-    const verdict = fitsRange(item.date, range);
-    if (verdict === null) undatedItems.push(item);
-    else if (verdict) inRange.push(item);
-  }
+  const unique = keepOnce([...downloaded, ...fromEuropeanaFilter], (raw) => raw.id);
+  const { inRange, undatedItems } = sortByYears(cleanAll("Europeana", unique, cleanEuropeanaItem), range);
 
   return {
     total: inRange.length,
@@ -1371,10 +1358,7 @@ async function naraRequest(params) {
         : "The National Archives is left out of searches for the rest of today: the site has used today's share of the requests its key allows."
     );
   }
-  const url = new URL(NARA_SEARCH_URL);
-  for (const [name, value] of Object.entries(params)) {
-    if (value != null) url.searchParams.set(name, value);
-  }
+  const url = addressWith(NARA_SEARCH_URL, params);
   return withTimeLimit(TIMEOUT_MS, async (signal) => {
     const response = await fetch(url, {
       headers: { "x-api-key": NARA_KEY, "Content-Type": "application/json", "User-Agent": USER_AGENT },
@@ -1408,22 +1392,12 @@ async function searchNara(query, range) {
   // The answer comes wrapped: { body: { hits: { total, hits: [...] } }, ... }
   const hits = ((data && data.body) || data || {}).hits || {};
   const records = (hits.hits || []).map((hit) => hit && hit._source && hit._source.record);
-  let results = cleanAll("National Archives", records, cleanNaraItem);
-
-  // Double-check with the same year reader the other archives use, so all
-  // archives follow one rule. Items without a usable date are kept aside.
-  const undatedItems = [];
-  if (range.from || range.to) {
-    results = results.filter((item) => {
-      const verdict = fitsRange(item.date, range);
-      if (verdict === null) undatedItems.push(item);
-      return verdict === true;
-    });
-  }
+  // The Archives has already filtered by date; this double-checks.
+  const { inRange, undatedItems } = sortByYears(cleanAll("National Archives", records, cleanNaraItem), range);
 
   return {
     total: (hits.total && hits.total.value) || 0,
-    results,
+    results: inRange,
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
   };

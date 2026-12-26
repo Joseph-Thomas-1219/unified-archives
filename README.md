@@ -27,7 +27,7 @@ Early development. Working now:
 - Slow archives: the first results appear as soon as DPLA, Europeana and the National Archives have answered (after 5 seconds at most, if one of them is slow too). The Library of Congress often takes 10 to 60 seconds, so its results follow: when they are ready, a button on the page adds them and ranks the whole list again. If the Library fails, the server tries once more in the background, and the button appears if that works. The Library's books and newspapers are slower than its photos, manuscripts and maps, so they are searched only when a visitor presses "Search Library of Congress books and newspapers" (up to a minute); the page then adds them to the list. If only the books or only the newspapers come through, those are added, the server asks once more for the missing part alone, and a button adds it or tries again. Each newspaper page comes with the lines around your search words (`passages.js`), read from old scans by a computer, so expect misspellings. To stay under the Library's limit (20 requests a minute; going over blocks the site for an hour), the server makes at most 15 Library requests a minute and says the Library is busy past that.
 - Cite and save: each result has a Chicago-style citation to copy, and a Save button. Saved sources (kept in your browser only) can be copied as a bibliography, downloaded for Zotero (.ris: in Zotero, File → Import) or as a spreadsheet (.csv).
 
-Deployed on Render (see "Deploying" below). Next: a ranking check across many searches, then request Europeana's project key and a higher National Archives limit.
+Deployed on Render (see "Deploying" below). Next: request Europeana's project key and a higher National Archives limit.
 
 ## Search suggestions
 

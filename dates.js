@@ -219,4 +219,4 @@ function europeanaDate(item) {
   return end !== start ? `${start}–${end}` : start; // "1911-08-06/1911-08-06" -> "1911-08-06"
 }
 
-module.exports = { yearRange, fitsRange, MAX_RANGE_SPAN_YEARS, naraDate, europeanaDate };
+module.exports = { yearRange, fitsRange, naraDate, europeanaDate };

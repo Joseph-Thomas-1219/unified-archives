@@ -28,7 +28,7 @@ function cut(from, to) {
 const cutFunction = (name) => cut(`    function ${name}(`, "\n    }\n") + "\n    }\n";
 
 const { citationText, citationHTML, toRIS, toCSV } = new Function(
-  cutFunction(page.includes("function readableDate(") ? "readableDate" : "tidyDate") +
+  cutFunction("readableDate") +
   cut("const ITALIC_TYPES", "    // Put a citation into an element") +
   cut("const RIS_TYPES", 'document.getElementById("export-ris")') +
   cutFunction("niceCase") +

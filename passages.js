@@ -16,7 +16,7 @@ const TEXT_SERVICE = "https://tile.loc.gov/text-services/word-coordinates-servic
 const PAGES_PER_REQUEST = 5;
 const PASSAGE_LETTERS = 320; // about three lines on a wide screen; the Library sends about 700
 const MOST_LETTERS = 5000; // far more than it ever sends; keeps odd answers from slowing the site
-const LETTERS_BEFORE = 70; // of those, how many come before the first matched word
+const LETTERS_BEFORE = 70; // how many of PASSAGE_LETTERS come before the first matched word
 
 // Where the scanned text of a search result's page is kept, or null. The
 // Library gives an address holding it; only the page's name is taken from that.

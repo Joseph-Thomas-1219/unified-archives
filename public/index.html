@@ -508,6 +508,7 @@
       "National Archives": "the National Archives",
     };
     const inSentence = (source) => IN_SENTENCE[source] || source;
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana", "National Archives": "the National Archives Catalog" };
 
@@ -710,9 +711,7 @@
       // e.g. " from 1965 to 1975", " from 1965 on", " up to 1900"
       const rangeText = from && to ? ` from ${from} to ${to}` : from ? ` from ${from} on` : to ? ` up to ${to}` : "";
 
-      // The archives this search asked. Older servers don't send the list,
-      // so fall back to the archives that answered.
-      const asked = data.sources || Object.keys(data.counts || {});
+      const asked = data.sources; // the archives this search asked
       showCredits(asked);
 
       // e.g. "Matches: 192 in DPLA, 841 in the Library of Congress"
@@ -817,7 +816,7 @@
     async function watchProgress(myNumber, params) {
       const pieces = new Map(); // archive name -> its spans on the status line
       while (true) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await pause(1500);
         if (runningSearch !== myNumber) return; // the search has finished (or was replaced)
         let sources;
         try {
@@ -926,7 +925,7 @@
       const stillMine = () => myWatch === lateWatch && myNumber === searchNumber;
       const stopAt = Date.now() + LATE_CHECK_FOR_MS;
       while (rows.size && Date.now() < stopAt) {
-        await new Promise((resolve) => setTimeout(resolve, LATE_CHECK_EVERY_MS));
+        await pause(LATE_CHECK_EVERY_MS);
         if (!stillMine()) return;
         const sources = await askHowItsGoing(params);
         if (!stillMine()) return;
@@ -1047,7 +1046,7 @@
       let state = started.state;
       while (state !== "ready") {
         if (Date.now() >= stopAt) return offerBooks(myNumber, params, noAnswer);
-        await new Promise((resolve) => setTimeout(resolve, LATE_CHECK_EVERY_MS));
+        await pause(LATE_CHECK_EVERY_MS);
         if (myNumber !== searchNumber) return; // a new search: stop waiting
         const source = (await askHowItsGoing(params)).find((s) => s.name === LOC_SLOW);
         if (myNumber !== searchNumber) return;
@@ -1132,7 +1131,7 @@
         if (source && source.rest !== "searching") break;
         if (!said) sayAboutBooks(`${soFar}The Library's ${missing} didn't come through, so the site is trying them once more. This can take up to two minutes.`);
         said = true;
-        await new Promise((resolve) => setTimeout(resolve, LATE_CHECK_EVERY_MS));
+        await pause(LATE_CHECK_EVERY_MS);
         if (myNumber !== searchNumber) return;
       }
       if (source && source.state === "ready" && !source.rest) {
@@ -1247,7 +1246,7 @@
     }
 
     // ---------- Footer credits: the archives this search asked ----------
-    // Before any search (asked = null), all three are listed.
+    // Before any search (asked = null), all of them are listed.
     function showCredits(asked) {
       const credits = document.getElementById("credits");
       const list = asked ? ARCHIVES.filter((a) => asked.includes(a.name)) : ARCHIVES;
@@ -1898,7 +1897,7 @@
         date.textContent = "Date not stated";
         date.classList.add("unknown");
       } else {
-        date.textContent = tidyDate(item.date);
+        date.textContent = readableDate(item.date);
         if (date.textContent !== item.date) {
           date.classList.add("date-raw");
           date.title = `As the archive wrote it: ${item.date}`;
@@ -1917,7 +1916,7 @@
     // Catalog dates made readable: drops times of day ("1910-05-02T08:00:00Z"
     // -> "May 2, 1910") and writes ranges with a dash ("[1910..1920]" or
     // "1910/1920" -> "1910–1920"). Anything else stays as the archive wrote it.
-    function tidyDate(raw) {
+    function readableDate(raw) {
       const date = raw.trim().replace(/T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, "");
       const range = date.match(/^\[?(\d{4}(?:-\d{2}){0,2})\s*(?:\.\.|\/)\s*(\d{4}(?:-\d{2}){0,2})\]?$/);
       if (range) {
@@ -2004,7 +2003,7 @@
       } else {
         add(`“${withPeriod(title)}” `); // Chicago puts the period inside the quotation marks
       }
-      if (item.date && !item.undated) add(withPeriod(tidyDate(item.date)) + " ");
+      if (item.date && !item.undated) add(withPeriod(readableDate(item.date)) + " ");
       if (item.collection) add(withPeriod(item.collection) + " ");
       if (item.institution) add(withPeriod(item.institution) + " ");
       const via = AGGREGATOR_NAMES[item.source];
@@ -2346,7 +2345,7 @@
 
       // The date and rights exactly as the archive wrote them (the card shows
       // a tidied date and a short rights label).
-      if (item.date && (item.undated || tidyDate(item.date) !== item.date)) {
+      if (item.date && (item.undated || readableDate(item.date) !== item.date)) {
         const p = document.createElement("p");
         p.className = "raw";
         p.textContent = `Date as the archive wrote it: ${item.date}`;

@@ -415,4 +415,4 @@ function suggest(query, range = {}, groups = GROUPS) {
   return suggestions;
 }
 
-module.exports = { suggest, GROUPS, FIXED_PHRASES, wordsOf, MOST_SUGGESTIONS };
+module.exports = { suggest, GROUPS, wordsOf, MOST_SUGGESTIONS };
