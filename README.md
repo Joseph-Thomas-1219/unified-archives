@@ -39,6 +39,10 @@ For some searches the page offers "Also try:" links with other words the archive
 2. Copy `.env.example` to a new file named `.env` and paste your keys after the `=` signs: `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`. Europeana and the National Archives are optional; without a key, the site leaves that archive out. `.env` is never uploaded to GitHub.
 3. In this folder, run `npm start`, then open http://localhost:3000
 
+## Checks
+
+The files ending in `-check.js` in `tests/` try the site's code with made-up archives, so they need no internet and no keys (except `relevance-check.js`, which really searches). Run one with, for example, `node tests/safety-check.js`; each line says pass or FAIL. `safety-check.js` covers the promises to the archives and visitors (limits, what is never saved, what is never shown), and `exports-check.js` covers citations and the Zotero and spreadsheet files.
+
 ## Ranking check
 
 Judge the top 10 results of many searches by eye, to see whether a ranking change makes them better. It runs only on your computer.
