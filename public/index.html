@@ -644,7 +644,7 @@
       shownSearch = params.toString();
       document.title = `${params.get("q")} – Unified Archives`;
 
-      statusLine.textContent = "Searching… New searches can take up to a minute while each archive responds.";
+      statusLine.textContent = "Searching… New searches take a few seconds, and the Library of Congress up to a minute.";
       stopWatchingLate();
       booksBox.textContent = "";
       showSuggestions([]);
@@ -657,20 +657,41 @@
       openedCollections.clear(); // a new search starts with everything folded
       watchProgress(myNumber, params);
 
+      // When an archive is slow, a first list comes from the others.
+      let firstList = null;
+      const showFirstList = (list) => {
+        if (myNumber !== searchNumber) return; // a newer search replaced this one
+        firstList = list;
+        runningSearch = null; // stops the progress line
+        showAnswer(list, params, false);
+        sayWhoIsLate(list.stillComing);
+      };
+
       let data;
       try {
         // Ask OUR server (not the archives directly), so the keys stay hidden.
-        data = await askServer("/api/search?" + params, searchController.signal);
+        data = await askForResults(params, searchController.signal, showFirstList);
       } catch (err) {
         if (myNumber !== searchNumber) return; // a newer search replaced this one
         runningSearch = null;
-        statusLine.textContent = err.message;
+        if (firstList) {
+          // The connection dropped after the first list. The server is still
+          // working on the rest, so check on it as for any late archive.
+          watchLateResults(myNumber, params, firstList.stillComing);
+          offerBooks(myNumber, params);
+        } else {
+          statusLine.textContent = err.message;
+        }
         return;
       }
       if (myNumber !== searchNumber) return; // a newer search replaced this one
-      runningSearch = null; // stops the progress line
-      showAnswer(data, params, false);
-      watchLateResults(myNumber, params, data.stillComing || []);
+      runningSearch = null;
+      if (firstList) {
+        offerWholeList(myNumber, params, firstList, data);
+      } else {
+        showAnswer(data, params, false);
+        watchLateResults(myNumber, params, data.stillComing || []);
+      }
       if (!data.booksAndNewspapers) offerBooks(myNumber, params);
     }
 
@@ -723,16 +744,51 @@
       showResults();
     }
 
+    // Ask our server for a search's results. Usually one answer. When an
+    // archive is slow, the server sends two lines of JSON instead: a first
+    // list (given to onFirstList), and later the whole list (returned).
+    async function askForResults(params, signal, onFirstList) {
+      const response = await fetchFromServer("/api/search?" + params + "&early=1", signal);
+      if (!(response.headers.get("Content-Type") || "").includes("ndjson")) return readAnswer(response);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      let shownFirst = false;
+      while (true) {
+        const { done, value } = await reader.read().catch((err) => {
+          if (err.name === "AbortError") throw err;
+          return { done: true }; // the connection dropped: see how much came (below)
+        });
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        const endOfFirst = text.indexOf("\n");
+        // If both lines arrive together, there's no need for the first.
+        if (!shownFirst && endOfFirst >= 0 && endOfFirst === text.length - 1) {
+          shownFirst = true;
+          onFirstList(JSON.parse(text));
+        }
+      }
+      const lines = text.trim().split("\n");
+      if (lines.length < 2) throw new Error("The connection was lost before every archive had answered. Please try again.");
+      return JSON.parse(lines[1]);
+    }
+
     // Fetch from our server and return the JSON, turning every kind of
     // failure into a plain-English message (thrown as an Error).
     async function askServer(url, signal) {
-      let response;
+      return readAnswer(await fetchFromServer(url, signal));
+    }
+
+    async function fetchFromServer(url, signal) {
       try {
-        response = await fetch(url, { signal });
+        return await fetch(url, { signal });
       } catch (err) {
         if (err.name === "AbortError") throw err;
         throw new Error("Couldn't reach the search service. Check your internet connection, then try again.");
       }
+    }
+
+    async function readAnswer(response) {
       let data = null;
       try {
         data = await response.json();
@@ -750,8 +806,7 @@
     // ---------- The progress line while a search runs ----------
     // Asks the server every 1.5 seconds how each archive is doing, e.g.
     // "Searching… DPLA: ready · Library of Congress: still searching (18 s)".
-    // Results still appear all together when every archive has answered, so
-    // no archive gets a head start at the top of the list.
+    // It stops when the first list is shown.
     const PROGRESS_WORDS = { searching: "still searching", ready: "ready", failed: "didn't answer" };
 
     async function watchProgress(myNumber, params) {
@@ -801,9 +856,12 @@
     }
 
     // ---------- Results that arrive late ----------
-    // When an archive (usually the Library of Congress) misses the wait, the
-    // server keeps working on it in the background, and gives loc.gov one more
-    // try. Meanwhile the page asks the server every 5 seconds, for up to
+    // The first list doesn't wait for a slow archive (usually the Library of
+    // Congress). The whole list follows on the same connection, and a button
+    // offers to add it, so the cards don't move while someone is reading.
+    //
+    // When an archive misses even that, the server keeps working on it in the
+    // background, and gives loc.gov one more try. Meanwhile the page asks the server every 5 seconds, for up to
     // 3 minutes, how that archive is doing. Once its results are saved on the
     // server, a button offers to add them; clicking it asks for the same
     // search again (answered from the saved copy, so it's quick and doesn't
@@ -819,16 +877,47 @@
       lateBox.textContent = "";
     }
 
-    async function watchLateResults(myNumber, params, late) {
+    // Fill the box with a line for each late archive. Returns archive name -> its line.
+    function sayWhoIsLate(late) {
       stopWatchingLate();
-      const myWatch = lateWatch;
-      const rows = new Map(); // archive name -> its line in the box
+      const rows = new Map();
       for (const { source, message } of late) {
         const row = document.createElement("p");
         row.textContent = message;
         lateBox.appendChild(row);
         rows.set(source, row);
       }
+      return rows;
+    }
+
+    // The whole list has come after a first one. Offer to add the archives
+    // that were late, or say what became of them.
+    function offerWholeList(myNumber, params, firstList, data) {
+      const late = firstList.stillComing.map((s) => s.source);
+      const stillLate = new Set((data.stillComing || []).map((s) => s.source));
+      watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
+      const answered = late.filter((name) => name in data.counts);
+      const withResults = answered.filter((name) => data.results.some((item) => item.source === name));
+      const lines = [];
+      for (const name of late) {
+        if (stillLate.has(name) || withResults.includes(name)) continue;
+        const row = document.createElement("p");
+        row.textContent = answered.includes(name)
+          ? `${capitalize(inSentence(name))} answered, but had no results for this search.`
+          : `${capitalize(inSentence(name))} didn't answer this time. Try again later.`;
+        lines.push(row);
+      }
+      if (withResults.length) {
+        const row = document.createElement("p");
+        showAddButton(row, withResults, myNumber, params, data);
+        lines.push(row);
+      }
+      lateBox.prepend(...lines);
+    }
+
+    async function watchLateResults(myNumber, params, late) {
+      const rows = sayWhoIsLate(late);
+      const myWatch = lateWatch;
       const stillMine = () => myWatch === lateWatch && myNumber === searchNumber;
       const stopAt = Date.now() + LATE_CHECK_FOR_MS;
       while (rows.size && Date.now() < stopAt) {
@@ -840,7 +929,7 @@
           const row = rows.get(source.name);
           if (!row || source.state === "searching") continue;
           rows.delete(source.name);
-          if (source.state === "ready") showAddButton(row, source.name, myNumber, params);
+          if (source.state === "ready") showAddButton(row, [source.name], myNumber, params);
           else row.textContent = `${capitalize(inSentence(source.name))} didn't answer this time. Try again later.`;
         }
       }
@@ -861,22 +950,26 @@
       }
     }
 
-    function showAddButton(row, name, myNumber, params) {
+    // names: the archives whose results are ready. wholeList: the list with
+    // them in it, if the page already has it.
+    function showAddButton(row, names, myNumber, params, wholeList) {
       row.textContent = "";
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = `${name} results are ready — add them`;
-      button.addEventListener("click", () => addLateResults(myNumber, params, name, row, button));
+      button.textContent = `${names.join(" and ")} results are ready — add them`;
+      button.addEventListener("click", () => addLateResults(myNumber, params, names, row, button, wholeList));
       row.appendChild(button);
     }
 
-    // Ask for the same search again and redraw the list with every archive in it.
-    async function addLateResults(myNumber, params, name, row, button) {
+    // Redraw the list with every archive in it, asking for the same search
+    // again unless the page already has the whole list.
+    async function addLateResults(myNumber, params, names, row, button, wholeList) {
+      const name = names.join(" and ");
       button.disabled = true;
       button.textContent = "Adding them…";
       let data;
       try {
-        data = await askServer("/api/search?" + params, searchController.signal);
+        data = wholeList || await askServer("/api/search?" + params, searchController.signal);
       } catch (err) {
         if (myNumber !== searchNumber) return; // a newer search replaced this one
         row.textContent = `Couldn't add the ${name} results just now. ${err.message}`;
@@ -887,7 +980,7 @@
       watchLateResults(myNumber, params, data.stillComing || []); // any archive still missing
       // If someone's books and newspapers came in with this list, drop their button.
       if (data.booksAndNewspapers && booksBox.querySelector("button")) booksBox.textContent = "";
-      const added = (data.results || []).filter((item) => item.source === name).length;
+      const added = (data.results || []).filter((item) => names.includes(item.source)).length;
       const what = `${name} result${added === 1 ? "" : "s"}`;
       const done = document.createElement("p");
       done.tabIndex = -1; // so the keyboard can land here once the button is gone

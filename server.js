@@ -11,6 +11,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib"); // makes answers smaller
 const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
 const { suggest } = require("./suggestions"); // "Also try" searches
@@ -23,12 +24,21 @@ const PORT = Number(process.env.PORT) || 3000; // a host (or a test copy) can ch
 const DPLA_KEY = process.env.DPLA_API_KEY; // read from the .env file
 const RESULTS_PER_SOURCE = 50; // extra, since near-duplicates get grouped into one card
 const TIMEOUT_MS = 30000; // give up on one DPLA or Europeana request after 30 seconds (they usually answer in 1-2)
-// How long a visitor waits for the archives before we show what we have.
-// loc.gov can take 30+ seconds for a search it hasn't seen. An archive that is
-// still working after this keeps going in the background, and its answer is
-// saved. Meanwhile the page keeps checking, and offers a button to add those
-// results if they arrive (see "Results that arrive late" in index.html).
+// DPLA, Europeana and the National Archives usually answer in 1-3 seconds, but
+// loc.gov can take 10 to 60 for a search it hasn't seen. So the page gets its
+// answer in two parts (see "Searching everything and merging"):
+//   1. a first list, once every archive but the Library has answered, or
+//      after FIRST_LIST_MS if one of those is slow too;
+//   2. the whole list, once every archive has answered, or after WHOLE_LIST_MS.
+// When there is nothing to show first, the visitor is still waiting, so the
+// whole list comes after USER_WAIT_MS at the latest.
+// An archive that is still working after that keeps going in the background,
+// and its answer is saved. Meanwhile the page keeps checking, and offers a
+// button to add those results if they arrive (see "Results that arrive late"
+// in index.html).
+const FIRST_LIST_MS = 5000;
 const USER_WAIT_MS = 45000;
+const WHOLE_LIST_MS = 75000;
 const USER_AGENT = "UnifiedArchives/0.2 (free noncommercial primary source search)";
 
 // ---------- Small helpers for messy archive data ----------
@@ -125,19 +135,13 @@ function withTimeLimit(ms, work) {
   return Promise.race([work(controller.signal), deadline]).finally(() => clearTimeout(timer));
 }
 
-// Wait for `promise` at most `ms` milliseconds, but WITHOUT cancelling it.
-// The visitor gets an answer in time, while a slow archive can still finish
-// in the background (its answer is then saved for next time).
+// Wait until `promise` is done, but at most `ms` milliseconds, WITHOUT
+// cancelling it. The visitor gets an answer in time, while a slow archive can
+// still finish in the background (its answer is then saved for next time).
 function waitAtMost(ms, promise) {
   let timer;
-  const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error("stopped waiting; the search continues in the background");
-      err.stillComing = true;
-      reject(err);
-    }, ms);
-  });
-  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+  const timeUp = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise, timeUp]).finally(() => clearTimeout(timer));
 }
 
 // An error whose message is written for the visitor, so the page can show it as is.
@@ -286,7 +290,7 @@ function searchProgress(key) {
 }
 
 // Ask the archive, then save its answer and note progress. Runs to the end
-// even after the visitor has stopped waiting (see USER_WAIT_MS).
+// even after the visitor has stopped waiting (see WHOLE_LIST_MS).
 function startSearch(source, key, query, range) {
   noteProgress(key, "searching");
   return trackSearch(source, key, query, range, source.search(query, range), true);
@@ -1353,7 +1357,8 @@ const SOURCES = [
   { name: "DPLA", inSentence: "DPLA", search: searchDpla, siteSearch: "https://dp.la/search?q=" },
   // retryOnce: after a failure that is often temporary, try once more in the
   // background (see trackSearch). Only loc.gov needs this.
-  { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=", retryOnce: true },
+  // slow: the first list doesn't wait for this archive (see searchAll).
+  { name: "Library of Congress", inSentence: "the Library of Congress", search: searchLoc, siteSearch: "https://www.loc.gov/search/?q=", retryOnce: true, slow: true },
   // partOf: not an archive of its own but a slower part of one. An ordinary
   // search never asks it (see handleNewspaperSearch); once someone has asked,
   // its saved answer joins the Library's list.
@@ -1507,19 +1512,19 @@ function groupSimilar(results, source, query) {
 
 // Ask one archive, using the cache when we can.
 // If the same search is already underway, wait for that one instead.
-// The visitor waits at most USER_WAIT_MS; the search itself may run longer.
 async function searchOneSource(source, query, range) {
   const key = searchKey(source, query, range);
-  const saved = fromCache(key);
-  if (saved) return saved;
-  const work = inFlight.get(key) || startSearch(source, key, query, range);
-  return waitAtMost(USER_WAIT_MS, work);
+  return fromCache(key) || inFlight.get(key) || startSearch(source, key, query, range);
 }
 
 // The plain-English problem shown when an archive's results are missing.
 // It promises only what the site really does: the page keeps checking for a
 // late archive and shows a button if its results arrive (index.html).
 function problemMessage(source, reason) {
+  if (reason && reason.isFirstList) {
+    return `${capitalize(source.inSentence)} is still searching, which can take up to a minute. ` +
+      "A button will appear here when its results are ready.";
+  }
   if (reason && reason.stillComing) {
     const trying = source.retryOnce ? "will keep trying" : "is still waiting for them";
     return `${capitalize(source.inSentence)} is taking longer than usual, so this list doesn't include its results yet. ` +
@@ -1564,16 +1569,51 @@ function removeNaraCopies(scoredLists) {
   }
 }
 
-// range: { from, to } years; either can be null (no limit on that end).
-// includeUndated: with a date range, also show results that have no readable date.
-async function searchAll(query, range, includeUndated) {
+// Ask every archive at the same time, and return the whole list.
+// request: { query, range, includeUndated }, from readSearchRequest.
+// sendFirstList (optional): called with a first list while a slow archive is
+// still working. Without it, there is only the whole list.
+// Each archive is asked only once: both lists are made from the same answers.
+async function searchAll(request, sendFirstList) {
   // How results are scored (see relevance.js). Read first, so a problem with
   // the words shows up before any archive is asked.
-  const search = relevance.readSearch(query);
-
-  // Ask every archive at the same time; if one fails, keep the others.
+  const search = relevance.readSearch(request.query);
+  const startedAt = Date.now();
   const archives = SOURCES.filter((s) => !s.partOf);
-  const archiveAnswers = await Promise.allSettled(archives.map((s) => searchOneSource(s, query, range)));
+  const arrived = new Map(); // archive -> its answer or failure, once it arrives
+  const work = new Map(archives.map((s) => [s, searchOneSource(s, request.query, request.range).then(
+    (value) => { arrived.set(s, { status: "fulfilled", value }); },
+    (reason) => { arrived.set(s, { status: "rejected", reason }); } // the other archives carry on
+  )]));
+  const everyArchive = Promise.all(work.values());
+  const quickArchives = Promise.all(archives.filter((s) => !s.slow).map((s) => work.get(s)));
+  // Wait until `ms` after the start of this search, or less if `promise` is done sooner.
+  const waitUntil = (ms, promise) => waitAtMost(startedAt + ms - Date.now(), promise);
+
+  let firstList = null;
+  if (sendFirstList) {
+    // If the first look finds nothing to show, look once more when all the quick ones are done.
+    for (const ms of [FIRST_LIST_MS, USER_WAIT_MS]) {
+      await waitUntil(ms, quickArchives);
+      if (arrived.size === archives.length) break; // the whole list is ready
+      const list = makeList(request, search, archives, arrived, true);
+      if (list.results.length === 0) continue;
+      firstList = list;
+      sendFirstList(firstList);
+      break;
+    }
+  }
+  await waitUntil(firstList ? WHOLE_LIST_MS : USER_WAIT_MS, everyArchive);
+  return makeList(request, search, archives, arrived, false);
+}
+
+// Turn the answers that have arrived into one ranked list for the page.
+// search: how to score results. archives: the ones asked. arrived: their answers so far.
+// range: { from, to } years; either can be null (no limit on that end).
+// includeUndated: with a date range, also show results that have no readable date.
+function makeList({ query, range, includeUndated }, search, archives, arrived, isFirstList) {
+  const notYet = { status: "rejected", reason: { stillComing: true, isFirstList, message: "still searching (it continues in the background)" } };
+  const archiveAnswers = archives.map((s) => arrived.get(s) || notYet);
   const answerOf = new Map(archives.map((s, i) => [s, archiveAnswers[i]]));
   // The slower parts (partOf) are never asked here. A saved answer, from
   // someone who asked for it with the button, is included.
@@ -1623,7 +1663,7 @@ async function searchAll(query, range, includeUndated) {
       else scoredLists.push({ source: archive, items });
     } else {
       const reason = answer.reason || {};
-      console.error(reason.stillComing ? `${name} is still searching (it continues in the background)` : `${name} search failed: ${reason.message}`);
+      if (!isFirstList) console.error(`${name}: ${reason.message}`);
       const message = problemMessage(SOURCES[i], answer.reason);
       problems.push(message);
       if (reason.stillComing) stillComing.push({ source: name, message });
@@ -1874,7 +1914,17 @@ async function handleSearch(req, res, url) {
     });
   }
 
-  const combined = await searchAll(request.query, request.range, request.includeUndated);
+  // The page adds early=1 to get a first list from the quick archives while
+  // the slow one is still working. The whole answer is then two lines of
+  // JSON: the first list, and later the whole list. (Without early=1, or
+  // when no archive is slow, it is one ordinary JSON answer.)
+  let sendLine = null;
+  const sendFirstList = (list) => {
+    delete list.allFailed;
+    sendLine = startLines(req, res);
+    sendLine(list);
+  };
+  const combined = await searchAll(request, url.searchParams.get("early") === "1" ? sendFirstList : null);
   // Every archive failed outright. (If one is still working in the
   // background, answer normally, so the page can wait for it.)
   if (combined.allFailed) {
@@ -1882,7 +1932,31 @@ async function handleSearch(req, res, url) {
     return sendJson(res, 502, { error, sources: combined.sources });
   }
   delete combined.allFailed; // only for the check above
+  if (sendLine) return sendLine(combined, true);
   return sendJson(res, 200, combined);
+}
+
+// Starts an answer that is sent in parts, one line of JSON at a time.
+// Returns the function that sends a line (isLast: and then finishes).
+// The host makes ordinary answers smaller itself (compression), but that could
+// hold back the first line, so here we do it ourselves and push each line
+// out at once ("flush").
+function startLines(req, res) {
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-transform"); // the host should pass it on as it is
+  const zip = /\bgzip\b/.test(req.headers["accept-encoding"] || "") ? zlib.createGzip() : null;
+  if (zip) {
+    res.setHeader("Content-Encoding", "gzip");
+    zip.pipe(res);
+  }
+  res.writeHead(200);
+  const out = zip || res;
+  return (body, isLast = false) => {
+    if (res.destroyed) return; // the visitor has left
+    out.write(JSON.stringify(body) + "\n");
+    if (isLast) out.end();
+    else if (zip) zip.flush();
+  };
 }
 
 // The page's "Search Library of Congress books and newspapers" button. Starts

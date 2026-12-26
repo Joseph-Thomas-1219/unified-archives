@@ -7,6 +7,9 @@
 //   badlinks       links that must never be shown (DPLA, the Library, Europeana)
 //   sharedrecord   DPLA also carries one of the National Archives' records
 //   slowdown       the Library answers 429, "too many requests"
+//   slowlibrary    the Library takes 2 seconds
+//   slownara       the National Archives takes 7 seconds
+//   onlylibrary    nobody else has any results
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -59,7 +62,9 @@ global.fetch = async (input) => {
   const url = new URL(String(input));
   const words = url.searchParams.get("q") || url.searchParams.get("query") || "";
   console.log(`ASKED ${url.hostname} ${url.pathname}`); // test-site.js counts these
-  await pause(20);
+  await pause(url.hostname === "www.loc.gov" && words.includes("slowlibrary") ? 2000
+    : url.hostname === "catalog.archives.gov" && words.includes("slownara") ? 7000 : 20);
+  if (words.includes("onlylibrary") && url.hostname !== "www.loc.gov") return reply({ count: 0, docs: [], items: [] });
   if (url.hostname === "api.dp.la") return dpla(url, words);
   if (url.hostname === "api.europeana.eu") return europeana(url, words);
   if (url.hostname === "catalog.archives.gov") return nationalArchives(url, words);

@@ -43,7 +43,22 @@ async function startSite(port, extra = {}) {
       try { data = JSON.parse(text); } catch { /* a page, not JSON */ }
       return { status: response.status, text, headers: response.headers, data };
     },
-    base,
+    // An answer that may come in parts: each line of it, and when it arrived (ms).
+    async getLines(address) {
+      const began = Date.now();
+      const response = await fetch(base + address);
+      const lines = [];
+      let text = "";
+      const decoder = new TextDecoder();
+      for await (const chunk of response.body) {
+        text += decoder.decode(chunk, { stream: true });
+        const parts = text.split("\n");
+        text = parts.pop();
+        for (const part of parts) lines.push({ ms: Date.now() - began, data: JSON.parse(part) });
+      }
+      if (text) lines.push({ ms: Date.now() - began, data: JSON.parse(text) });
+      return { type: response.headers.get("content-type"), compressed: response.headers.get("content-encoding"), lines };
+    },
     search: async (words, more = "") => (await site.get(`/api/search?q=${encodeURIComponent(words)}${more}`)).data,
     // Runs an action and returns { result, asked }, with the archive requests it caused.
     async counting(action) {
