@@ -69,10 +69,11 @@ for (const source of site.SOURCES) {
   const ask = source.search.bind(source);
   const kept = new Map();
   source.forget = (query, range) => kept.delete(JSON.stringify([query, range])); // so it can be asked again
-  source.search = (query, range) => {
+  // parts: only when the site asks again for a part that was missing.
+  source.search = (query, range, parts) => {
     const key = JSON.stringify([query, range]);
-    if (!kept.has(key)) {
-      const answer = ask(query, range);
+    if (!kept.has(key) || parts) {
+      const answer = ask(query, range, parts);
       kept.set(key, answer);
       answer.catch(() => kept.delete(key)); // a failure isn't kept
     }
@@ -84,7 +85,7 @@ let line = Promise.resolve(); // one ranking at a time: the rules are switched i
 function order(search, rules) {
   const job = line.then(() => {
     site.useRules(rules);
-    return site.searchAll(search.q, { from: search.from || null, to: search.to || null }, false);
+    return site.searchAll({ query: search.q, range: { from: search.from || null, to: search.to || null }, includeUndated: false });
   });
   line = job.catch(() => {});
   return job;

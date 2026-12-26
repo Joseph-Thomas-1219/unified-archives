@@ -307,11 +307,17 @@ function noteProgress(key, state, message) {
 
 // The progress-line answer for one archive: { state, seconds }.
 // "seconds" is how long the search has been running, or how long it took.
+// When it is ready but a part is missing, "rest" says how that part is doing:
+// "searching" (it is being asked for again) or "missing".
 function searchProgress(key) {
   const record = progress.get(key);
   const seconds = record ? Math.round(((record.ended || Date.now()) - record.started) / 1000) : 0;
+  const saved = fromCache(key);
+  if (saved && saved.missing && saved.missing.length) {
+    return { state: "ready", seconds, rest: inFlight.has(key) ? "searching" : "missing" };
+  }
+  if (saved) return { state: "ready", seconds };
   if (inFlight.has(key)) return { state: "searching", seconds };
-  if (fromCache(key)) return { state: "ready", seconds };
   const recent = record && record.ended && Date.now() - record.ended < CACHE_HOURS * 60 * 60 * 1000;
   if (recent) return { state: record.state, seconds, ...(record.message ? { message: record.message } : {}) };
   return { state: "idle", seconds: 0 };
@@ -334,6 +340,9 @@ const RETRY_DELAY_MS = 30000;
 // ONE more try after a failure that might be temporary. While that second try
 // waits and runs, it is the search "underway" for this key, so a visitor who
 // searches again shares it, and the progress line keeps saying "searching".
+// The same goes for an answer with a part missing (the Library's newspapers,
+// say): what came through is used at once, and only the missing part gets the
+// second try. If it works, the complete answer replaces the saved one.
 function trackSearch(source, key, query, range, attempt, isFirstTry) {
   const work = attempt
     .then((answer) => {
@@ -343,6 +352,11 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
       if (!source.noCache) saveToCache(key, answer, answer.incomplete ? INCOMPLETE_KEEP_MS : undefined);
       noteProgress(key, "ready");
       warnIfDataLooksOdd(source, answer.results);
+      if (isFirstTry && answer.missing && answer.missing.length && answer.worthRetrying) {
+        console.warn(`${source.name}: trying once more for its ${answer.missing.join(" and ")} in ${RETRY_DELAY_MS / 1000} seconds.`);
+        const secondTry = pause(RETRY_DELAY_MS).then(() => source.search(query, range, answer.parts));
+        trackSearch(source, key, query, range, secondTry, false); // replaces this one in inFlight
+      }
       return answer;
     })
     .catch((err) => {
@@ -845,10 +859,11 @@ function locFormatUrl(format, query, range, perFormat) {
 }
 
 // The main Library search: photos, manuscripts and maps.
-function searchLoc(query, range) {
-  // Check for room for all three at once, so a search isn't left half done.
-  if (locIsBusy(LOC_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range).then((answer) => {
+// parts: only when asking again for what was missing (see searchLocFormats).
+function searchLoc(query, range, parts) {
+  // Check for room for all of them at once, so a search isn't left half done.
+  if (locIsBusy(LOC_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(friendlyError(LOC_BUSY));
+  return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range, parts).then((answer) => {
     if (answer.missing.length > 0) {
       answer.notes = [`The Library of Congress's ${answer.missing.join(" and ")} didn't come through this time, so they are missing from this list. ` +
         "Searching again in a few minutes may include them."];
@@ -859,9 +874,9 @@ function searchLoc(query, range) {
 
 // Books and newspapers, asked for with their button. Since the visitor asked,
 // it only needs room in this minute for its own two requests.
-function searchLocSlow(query, range) {
-  if (locIsBusy(LOC_SLOW_FORMATS.length)) return Promise.reject(friendlyError(LOC_BUSY));
-  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, query, range).then(async (answer) => {
+function searchLocSlow(query, range, parts) {
+  if (locIsBusy(LOC_SLOW_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(friendlyError(LOC_BUSY));
+  return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, query, range, parts).then(async (answer) => {
     await addPassages([...answer.results, ...(answer.undatedResults || [])], query);
     // Marked, so the page can count them when it adds them to the list.
     answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
@@ -884,7 +899,7 @@ const PASSAGE_PAUSE_MS = 60 * 60 * 1000; // going over its limit blocks us for a
 let passagesPausedUntil = 0;
 
 async function addPassages(items, query) {
-  const pages = items.filter((item) => item.pageFile);
+  const pages = items.filter((item) => item.pageFile && !item.passage); // (some may have theirs from an earlier try)
   if (pages.length === 0) return;
   const files = [...new Set(pages.map((item) => item.pageFile))];
   const found = {}; // page file -> the Library's answer for it
@@ -913,22 +928,34 @@ async function askTextService(url) {
   });
 }
 
-async function searchLocFormats(formats, perFormat, query, range) {
-  const answers = await Promise.allSettled(
-    formats.map((format) => politeLocRequest(locFormatUrl(format, query, range, perFormat)))
-  );
-  const worked = answers.filter((a) => a.status === "fulfilled").map((a) => a.value);
-  const failed = answers.filter((a) => a.status === "rejected");
+// Asks for each kind of material separately and mixes the answers.
+// have: the parts that already came through in an earlier try (that answer's
+// "parts"), so only the missing ones are asked for.
+async function searchLocFormats(formats, perFormat, query, range, have = new Map()) {
+  const parts = new Map(have); // "photos" -> { items, total }
+  const failures = [];
+  await Promise.all(formats.filter((format) => !have.has(format)).map(async (format) => {
+    try {
+      const data = await politeLocRequest(locFormatUrl(format, query, range, perFormat));
+      parts.set(format, {
+        items: cleanAll("Library of Congress", data.results, cleanLocItem),
+        total: (data.pagination && data.pagination.of) || 0,
+      });
+    } catch (err) {
+      console.warn(`Library of Congress: its ${format} search failed (${err.message})`);
+      failures.push(err);
+    }
+  }));
   // Only when every part failed is it a failure; otherwise show what came back.
-  if (worked.length === 0) throw failed[0].reason;
-  failed.forEach((a) => console.warn(`Library of Congress: one of its searches failed (${a.reason.message})`));
-  const missing = formats.filter((_, i) => answers[i].status === "rejected"); // e.g. ["photos"]
+  if (parts.size === 0) throw failures[0];
+  const worked = formats.filter((format) => parts.has(format)).map((format) => parts.get(format));
+  const missing = formats.filter((format) => !parts.has(format)); // e.g. ["photos"]
 
   // Take turns between the kinds of material (see takeTurns, below), so each
   // gets a fair share. The same item can turn up in two lists (a map in a
   // manuscript collection), so keep only the first.
   const seen = new Set();
-  let results = takeTurns(worked.map((data) => cleanAll("Library of Congress", data.results, cleanLocItem)))
+  let results = takeTurns(worked.map((part) => part.items))
     .filter((item) => {
       const key = item.link || item.title;
       if (seen.has(key)) return false;
@@ -936,7 +963,7 @@ async function searchLocFormats(formats, perFormat, query, range) {
       return true;
     })
     .slice(0, RESULTS_PER_SOURCE);
-  const total = worked.reduce((sum, data) => sum + ((data.pagination && data.pagination.of) || 0), 0);
+  const total = worked.reduce((sum, part) => sum + part.total, 0);
 
   // Double-check with the same year reader DPLA uses, so both archives
   // follow one rule. Items without a readable date are kept aside.
@@ -956,6 +983,8 @@ async function searchLocFormats(formats, perFormat, query, range) {
     undatedResults: keepUndated(undatedItems),
     incomplete: missing.length > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
     missing,
+    parts, // for asking again for only the missing ones (see trackSearch)
+    worthRetrying: failures.some((err) => err.worthRetrying),
   };
 }
 
@@ -1662,8 +1691,8 @@ function makeList({ query, range, includeUndated }, search, archives, arrived, i
     if (saved) answerOf.set(part, { status: "fulfilled", value: saved });
   }
   const booksAndNewspapers = SOURCES.some((s) => s.partOf && answerOf.has(s));
-  // True when one of those two searches failed, so only the other is here.
-  const booksIncomplete = SOURCES.some((s) => s.partOf && answerOf.get(s)?.value.incomplete);
+  // "newspapers" or "books" when one of those two searches failed, so only the other is here.
+  const booksMissing = SOURCES.flatMap((s) => (s.partOf && answerOf.get(s)?.value.missing) || []).join(" and ") || null;
   const answers = SOURCES.map((s) => answerOf.get(s)); // undefined: a part not asked
 
   const counts = {};
@@ -1746,9 +1775,10 @@ function makeList({ query, range, includeUndated }, search, archives, arrived, i
   // stillComing: the archives the page should keep checking on.
   // booksAndNewspapers: whether the Library's books and newspapers are in
   // this list (if not, the page offers a button to search them).
+  // booksMissing: which of the two didn't come through, if one didn't.
   // suggestions: other words for this search, offered but not searched.
   return {
-    results, counts, problems, stillComing, notes, period, lostConnection, allFailed, booksAndNewspapers, booksIncomplete,
+    results, counts, problems, stillComing, notes, period, lostConnection, allFailed, booksAndNewspapers, booksMissing,
     sources: archives.map((s) => s.name), suggestions: suggest(query, range),
   };
 }
@@ -2007,18 +2037,24 @@ function handleNewspaperSearch(req, res, url) {
   if (request.error) return sendJson(res, 400, { error: request.error });
   const source = SOURCES.find((s) => s.partOf);
   const key = searchKey(source, request.query, request.range);
-  if (fromCache(key)) return sendJson(res, 200, { state: "ready" });
+  const saved = fromCache(key);
+  const partMissing = Boolean(saved && saved.missing.length); // then only that part is asked for
+  if (saved && !partMissing) return sendJson(res, 200, { state: "ready" });
   // Someone else (or an earlier click) may already be waiting for it: share it.
   if (!inFlight.has(key)) {
     // Checked first, so a "busy" answer doesn't count against the visitor.
-    if (locIsBusy(LOC_SLOW_FORMATS.length)) return sendJson(res, 503, { error: LOC_BUSY });
+    if (locIsBusy(partMissing ? saved.missing.length : LOC_SLOW_FORMATS.length)) return sendJson(res, 503, { error: LOC_BUSY });
     if (overSearchLimit(visitorAddress(req))) {
       res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
       return sendJson(res, 429, {
         error: "You've run a lot of searches in a short time. Please wait a few minutes, then try again.",
       });
     }
-    startSearch(source, key, request.query, request.range);
+    if (partMissing) {
+      trackSearch(source, key, request.query, request.range, source.search(request.query, request.range, saved.parts), false);
+    } else {
+      startSearch(source, key, request.query, request.range);
+    }
   }
   return sendJson(res, 200, { state: "searching" });
 }

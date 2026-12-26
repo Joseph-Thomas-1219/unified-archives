@@ -14,6 +14,8 @@
 //   onlylibrary    nobody else has any results
 //   oddrecords     every archive sends an empty record and a garbled one
 //   photosfail     the Library's photos search fails
+//   newspapersfail the Library's newspapers search fails
+//   once           with either of those: only the first time
 //   pagefails      one page of Europeana's results fails (searches with years)
 
 // With TEST_SPEED=10, every wait in the server is 10 times shorter, so a
@@ -67,6 +69,7 @@ function nationalArchives(url, words) {
 }
 
 const LIBRARY_FORMATS = { photos: "photo, print, drawing", manuscripts: "manuscript/mixed material", maps: "map", books: "book", newspapers: "newspaper" };
+const failed = new Map(); // part and words -> how often that search has failed
 function library(url, words) {
   const part = url.pathname.replace(/\//g, "");
   if (words.includes("slowdown")) return reply({}, 429);
@@ -75,7 +78,11 @@ function library(url, words) {
     date: "1913", original_format: [LIBRARY_FORMATS[part]],
   }));
   if (words.includes("badlinks")) results[0].id = "javascript:alert(1)";
-  if (words.includes("photosfail") && part === "photos") return reply({}, 503);
+  if (words.includes(`${part}fail`)) {
+    const failures = (failed.get(part + words) || 0) + 1;
+    failed.set(part + words, failures);
+    if (failures === 1 || !words.includes("once")) return reply({}, 503);
+  }
   if (words.includes("oddrecords")) results.splice(3, 2, null, { ...results[3], partof: "look collection" });
   return reply({ results, pagination: { of: results.length } });
 }

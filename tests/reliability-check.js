@@ -6,7 +6,7 @@
 // internet and no keys. Prints pass/fail for each check and exits with an
 // error code if any check fails.
 
-const { startSite, library, nationalArchives } = require("./test-site");
+const { startSite, pause, library, libraryParts, nationalArchives } = require("./test-site");
 
 let failures = 0;
 function check(name, ok) {
@@ -83,11 +83,49 @@ async function smallFaults(site) {
   check("and the page says some may be missing", page.problems.length === 0 && page.notes.some((n) => /Part of Europeana's results/.test(n)));
 }
 
+// When a part of the Library fails, only that part is asked for again.
+// (This part runs 10 times faster: the second try comes after 3 seconds, not 30.)
+async function onlyTheMissingPart(site) {
+  const books = async (words) => (await site.get(`/api/search-status?q=${words}`)).data.sources.find((s) => s.partOf);
+  const until = async (words, done) => {
+    for (let i = 0; i < 100 && !done(await books(words)); i++) await pause(100);
+    return books(words);
+  };
+  const ask = (words) => site.get(`/api/search-newspapers?q=${words}`);
+
+  let step = await site.counting(async () => { await ask("newspapersfail-once"); return until("newspapersfail-once", (b) => b.state === "ready"); });
+  check(`the newspapers fail: the books are ready at once, and the newspapers are being tried again (${step.asked.length ? libraryParts(step.asked) : ""})`,
+    step.result.rest === "searching" && libraryParts(step.asked) === "books,newspapers");
+  let list = await site.search("newspapersfail-once");
+  check("the list has the books and says what is missing", list.booksMissing === "newspapers" && list.results.some((r) => r.type === "Book") && !list.results.some((r) => r.type === "Newspaper"));
+  step = await site.counting(() => until("newspapersfail-once", (b) => b.rest !== "searching"));
+  check(`the second try asks only for the newspapers (${libraryParts(step.asked)})`, libraryParts(step.asked) === "newspapers" && !step.result.rest);
+  step = await site.counting(() => site.search("newspapersfail-once"));
+  list = step.result;
+  check("then the list has both, and nothing is missing", list.booksMissing === null && ["Book", "Newspaper"].every((type) => list.results.some((r) => r.type === type)));
+  check("with no new Library requests", library(step.asked).length === 0);
+
+  await ask("newspapersfail");
+  await until("newspapersfail", (b) => b.state === "ready" && b.rest === "missing");
+  check("the second try fails too: the books stay, and it stops there", (await books("newspapersfail")).rest === "missing");
+  step = await site.counting(async () => { await ask("newspapersfail"); return until("newspapersfail", (b) => b.rest === "missing"); });
+  check(`asking again right away works, and asks only for the newspapers (${libraryParts(step.asked)})`, libraryParts(step.asked) === "newspapers");
+
+  await site.moveClock(61000); // past the 15-a-minute limit
+  step = await site.counting(() => site.search("photosfail-once"));
+  check("the photos fail in an ordinary search: the page says so", step.result.notes.some((n) => /photos didn't come through/.test(n)));
+  step = await site.counting(() => pause(4500));
+  check(`they are asked for once more, alone (${libraryParts(step.asked)})`, libraryParts(step.asked) === "photos");
+  step = await site.counting(() => site.search("photosfail-once"));
+  check("the same search then has them, with no new Library requests", step.result.notes.length === 0 && step.result.results.some((r) => r.type === "Image" && r.source === "Library of Congress") && library(step.asked).length === 0);
+}
+
 // Each part has its own server, so they can run at the same time.
 const PARTS = [
   [firstList, 3171],
   [slowQuickArchive, 3172],
   [smallFaults, 3174],
+  [onlyTheMissingPart, 3175, { TEST_SPEED: "10" }],
   [patience, 3173, { TEST_SPEED: "10" }],
 ];
 Promise.all(PARTS.map(async ([part, port, settings]) => {

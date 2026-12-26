@@ -78,7 +78,9 @@ async function startSite(port, extra = {}) {
   return site;
 }
 
+// The Library's parts that were asked, in order: "books,newspapers"
+const libraryParts = (asked) => library(asked).map((line) => line.split("/")[1]).sort().join();
 const library = (asked) => asked.filter((line) => line.startsWith("www.loc.gov"));
 const nationalArchives = (asked) => asked.filter((line) => line.startsWith("catalog.archives.gov"));
 
-module.exports = { startSite, pause, library, nationalArchives, KEYS };
+module.exports = { startSite, pause, library, libraryParts, nationalArchives, KEYS };
