@@ -62,7 +62,7 @@ The site is one small Node server (`server.js`) with no add-ons to install. On a
 - `DPLA_API_KEY`, `EUROPEANA_API_KEY` and `NARA_API_KEY`: your keys, as in `.env`. Never commit `.env`.
 - `PORT`: the port the host tells the server to use. Most hosts set it for you.
 - `HOST=0.0.0.0`: lets visitors reach the server. Without it, the server only answers on the computer it runs on.
-- `TRUST_PROXY=1`: set this when the host puts its own "proxy" machine in front of the server (almost all do). The search limit then reads each visitor's real address instead of counting everyone as one visitor.
+- `TRUST_PROXY=1`: set this when the host puts its own "proxy" machine in front of the server (almost all do). The search limit then reads each visitor's real address instead of counting everyone as one visitor. It uses the address Cloudflare notes (`CF-Connecting-IP`), which suits Render; the first search after a restart writes which note was used in the host's log. On a host without Cloudflare, visitors could fake that note, so check `visitorAddress` in `server.js` first.
 - `NARA_USAGE_FILE`: where to keep the National Archives request count, on a disk the host doesn't erase (on Render: add a disk mounted at `/var/data`, then set `NARA_USAGE_FILE=/var/data/nara-usage.json`).
 
 Start command: `npm start` (it reads `.env` when there is one, and otherwise the host's settings). The Node version (24) is set in `.node-version`.

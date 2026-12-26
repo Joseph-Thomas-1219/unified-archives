@@ -370,7 +370,7 @@ function trackSearch(source, key, query, range, attempt, isFirstTry) {
         waiting.stillComing = true;
         throw waiting;
       }
-      noteProgress(key, "failed", err.message === LOC_BUSY ? LOC_BUSY : undefined);
+      noteProgress(key, "failed", err.libraryBusy ? err.message : undefined);
       throw err;
     })
     .finally(() => {
@@ -680,8 +680,9 @@ const LOC_GAP_MS = 1000;
 // taken 41 seconds (photos), 32 (manuscripts) and 44 (books) and still worked.
 // Nobody waits for it: the other archives' results are already on the page.
 const LOC_HARD_LIMIT_MS = 60000;
-const LOC_PAUSE_MS = 10 * 60 * 1000; // how long to leave loc.gov alone after a 429
+const LOC_PAUSE_MS = 60 * 60 * 1000; // how long to leave loc.gov alone after a 429: as long as its block lasts
 const LOC_BUSY = "The Library of Congress is busy right now. Try again in a few minutes to include its results.";
+const LOC_PAUSED = "The Library of Congress has asked this site to slow down, so its results are left out for up to an hour.";
 let locLine = Promise.resolve(); // requests wait here for their start time
 let lastLocRequest = 0;
 let locWaiting = 0; // requests in line that haven't started yet
@@ -697,6 +698,16 @@ function locIsBusy(needed = LOC_FORMATS.length) {
   return Date.now() < locPausedUntil || locStarts.length + locWaiting + needed > LOC_PER_MINUTE;
 }
 
+// Why we aren't asking the Library right now, in words for the visitor.
+function locBusyMessage() {
+  return Date.now() < locPausedUntil ? LOC_PAUSED : LOC_BUSY;
+}
+function locBusyError() {
+  const err = friendlyError(locBusyMessage());
+  err.libraryBusy = true; // so the page can say so (see trackSearch)
+  return err;
+}
+
 // Marks an error as one that is often temporary at loc.gov, so the search
 // gets one more try later (see trackSearch).
 function temporary(err) {
@@ -708,7 +719,7 @@ function temporary(err) {
 // The time limit starts when the request starts, and covers reading the answer too.
 function politeLocRequest(url) {
   if (locIsBusy(1)) {
-    return Promise.reject(friendlyError(LOC_BUSY));
+    return Promise.reject(locBusyError());
   }
   locWaiting += 1;
   // The line only spaces out the start times; it doesn't wait for answers.
@@ -722,14 +733,14 @@ function politeLocRequest(url) {
   locLine = myStart;
   return myStart.then(() => {
     // loc.gov may have asked us to slow down while this request waited in line.
-    if (Date.now() < locPausedUntil) throw friendlyError(LOC_BUSY);
+    if (Date.now() < locPausedUntil) throw locBusyError();
     const startedAt = Date.now();
     return withTimeLimit(LOC_HARD_LIMIT_MS, async (signal) => {
       const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal });
       if (response.status === 429) {
         locPausedUntil = Date.now() + LOC_PAUSE_MS;
-        console.warn("The Library of Congress asked us to slow down (429). Pausing requests to it for 10 minutes.");
-        throw friendlyError(LOC_BUSY);
+        console.warn("The Library of Congress asked us to slow down (429). Pausing requests to it for an hour.");
+        throw locBusyError();
       }
       if (!response.ok) {
         const seconds = Math.round((Date.now() - startedAt) / 1000);
@@ -862,7 +873,7 @@ function locFormatUrl(format, query, range, perFormat) {
 // parts: only when asking again for what was missing (see searchLocFormats).
 function searchLoc(query, range, parts) {
   // Check for room for all of them at once, so a search isn't left half done.
-  if (locIsBusy(LOC_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(friendlyError(LOC_BUSY));
+  if (locIsBusy(LOC_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(locBusyError());
   return searchLocFormats(LOC_FORMATS, RESULTS_PER_SOURCE, query, range, parts).then((answer) => {
     if (answer.missing.length > 0) {
       answer.notes = [`The Library of Congress's ${answer.missing.join(" and ")} didn't come through this time, so they are missing from this list. ` +
@@ -875,7 +886,7 @@ function searchLoc(query, range, parts) {
 // Books and newspapers, asked for with their button. Since the visitor asked,
 // it only needs room in this minute for its own two requests.
 function searchLocSlow(query, range, parts) {
-  if (locIsBusy(LOC_SLOW_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(friendlyError(LOC_BUSY));
+  if (locIsBusy(LOC_SLOW_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(locBusyError());
   return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, query, range, parts).then(async (answer) => {
     await addPassages([...answer.results, ...(answer.undatedResults || [])], query);
     // Marked, so the page can count them when it adds them to the list.
@@ -1793,12 +1804,17 @@ function readYear(text) {
   return { year };
 }
 
+const MAX_QUERY_LENGTH = 300; // plenty for a pasted title; anything longer isn't a real search
+
 // The search settings from a web address (/api/search and /api/search-status
 // read them the same way, so the progress line matches the search).
 // Returns { query, range, includeUndated } or { error }.
 function readSearchRequest(url) {
   const query = (url.searchParams.get("q") || "").trim().replace(/\s+/g, " ");
   if (!query) return { error: "Type something to search for." };
+  if (query.length > MAX_QUERY_LENGTH) {
+    return { error: `That search is too long. Please use ${MAX_QUERY_LENGTH} characters or fewer.` };
+  }
 
   const from = readYear(url.searchParams.get("from"));
   const to = readYear(url.searchParams.get("to"));
@@ -1828,18 +1844,29 @@ function readSearchRequest(url) {
 // 30 students each trying about 4 new searches in 10 minutes is 120. One
 // person typing new searches by hand rarely runs more than one every
 // 20 seconds (30 in 10 minutes), so this still stops a runaway program long
-// before it bothers the archives. loc.gov is also protected separately: one
-// request per second, a short waiting line, and a pause after a 429.
+// before it bothers the archives. loc.gov is also protected separately: at
+// most 15 requests a minute, a second apart, and a pause after a 429.
 const SEARCH_LIMIT = 120;
 const SEARCH_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const recentSearches = new Map(); // visitor address -> times (ms) of their recent searches
 
 // The visitor's internet address. On a hosting service, every request seems
 // to come from the host's own "proxy" machine; set TRUST_PROXY=1 there, and
-// the visitor's address is read from the note the proxy adds (the last entry
-// of X-Forwarded-For, the one visitors can't fake).
+// the visitor's address is read from the notes the proxies add.
+//   - CF-Connecting-IP: Render's traffic passes through Cloudflare, which writes
+//     the visitor's address here and replaces anything a visitor put there.
+//   - Without it, the last entry of X-Forwarded-For. Visitors can't fake that
+//     one, but with more than one proxy it can be a proxy's own address, and
+//     then many visitors would share one limit.
+let proxyNoted = false;
 function visitorAddress(req) {
   if (process.env.TRUST_PROXY === "1") {
+    const fromCloudflare = String(req.headers["cf-connecting-ip"] || "").trim();
+    if (!proxyNoted) {
+      proxyNoted = true; // once, for whoever runs the site; no addresses
+      console.log(`Visitors' addresses come from ${fromCloudflare ? "CF-Connecting-IP" : "X-Forwarded-For"}.`);
+    }
+    if (fromCloudflare) return fromCloudflare;
     const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((a) => a.trim()).filter(Boolean);
     if (forwarded.length) return forwarded[forwarded.length - 1];
   }
@@ -2043,7 +2070,7 @@ function handleNewspaperSearch(req, res, url) {
   // Someone else (or an earlier click) may already be waiting for it: share it.
   if (!inFlight.has(key)) {
     // Checked first, so a "busy" answer doesn't count against the visitor.
-    if (locIsBusy(partMissing ? saved.missing.length : LOC_SLOW_FORMATS.length)) return sendJson(res, 503, { error: LOC_BUSY });
+    if (locIsBusy(partMissing ? saved.missing.length : LOC_SLOW_FORMATS.length)) return sendJson(res, 503, { error: locBusyMessage() });
     if (overSearchLimit(visitorAddress(req))) {
       res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
       return sendJson(res, 429, {
@@ -2074,6 +2101,13 @@ function handleSearchStatus(res, url) {
 }
 
 async function handleRequest(req, res) {
+  // Pages and searches are only ever asked for with GET. (HEAD, "is this page
+  // there?", is fine for pages, but would waste the archives' time on a search.)
+  const isApi = String(req.url).startsWith("/api/");
+  if (req.method !== "GET" && !(req.method === "HEAD" && !isApi)) {
+    res.setHeader("Allow", isApi ? "GET" : "GET, HEAD");
+    return sendJson(res, 405, { error: "This address only answers ordinary requests (GET)." });
+  }
   let url;
   try {
     url = new URL(req.url, "http://localhost");

@@ -30,6 +30,13 @@ async function archivePromises(site) {
   await site.moveClock(2 * MINUTE); // past our own 15-a-minute limit
   const after = await site.counting(() => site.search("picnic"));
   check(`after that, the site leaves the Library alone (${library(after.asked).length} requests)`, library(after.asked).length === 0 && after.asked.length > 0);
+  check("and the page says it's for up to an hour", after.result.problems.some((p) => /slow down.*up to an hour/.test(p)));
+  await site.moveClock(56 * MINUTE); // 58 in all
+  const almost = await site.counting(() => site.search("orchard"));
+  check("still after 58 minutes, since the Library's block lasts an hour", library(almost.asked).length === 0);
+  await site.moveClock(3 * MINUTE);
+  const free = await site.counting(() => site.search("lighthouse"));
+  check(`after an hour it asks again (${library(free.asked).length})`, library(free.asked).length === 3);
 }
 
 async function whatIsShown(site) {
@@ -69,12 +76,40 @@ async function dailyLimit(site) {
   check("and the page says it's only for today", past.result.problems.some((p) => /rest of today/.test(p)));
 }
 
+async function requestLimits(site) {
+  const long = await site.counting(() => site.get(`/api/search?q=${"a".repeat(8000)}`));
+  check(`an 8,000-letter search is refused, and no archive is asked (${long.result.status})`, long.result.status === 400 && long.asked.length === 0);
+  const title = "The life and adventures of a pioneer family, ".repeat(6).trim(); // 269 letters
+  check("a long pasted title still works", (await site.search(title)).results.length > 0);
+  for (const method of ["POST", "HEAD", "DELETE"]) {
+    const answer = await site.counting(() => site.get("/api/search?q=picnic", { method }));
+    check(`${method} doesn't start a search (${answer.result.status})`, answer.result.status === 405 && answer.asked.length === 0);
+  }
+  check("HEAD still works for the page", (await site.get("/", { method: "HEAD" })).status === 200);
+}
+
+// On the host, each visitor has their own limit, however they arrive.
+async function visitorLimits(site) {
+  const as = (visitor, words, pretend = "9.9.9.9") => site.get(`/api/search?q=${words}`,
+    { headers: { "CF-Connecting-IP": visitor, "X-Forwarded-For": `${pretend}, 10.0.0.1` } }); // the same last proxy for everyone
+  const busy = [];
+  for (let i = 0; i < 130; i += 13) {
+    busy.push(...await Promise.all(Array.from({ length: 13 }, (_, n) => as("1.1.1.1", `word${i + n}`, `5.5.5.${i + n}`))));
+  }
+  const refused = busy.filter((a) => a.status === 429).length;
+  check(`one visitor's 130 new searches: 10 are refused, even pretending to be others (${refused})`, refused === 10);
+  check("another visitor behind the same proxy isn't affected", (await as("2.2.2.2", "newcomer")).status === 200);
+  check("no visitor's address is written in the log", /CF-Connecting-IP/.test(site.log()) && !/1\.1\.1\.1|2\.2\.2\.2/.test(site.log()));
+}
+
 // Each part has its own server, so they can run at the same time.
 const PARTS = [
   [archivePromises, 3181, {}],
   [whatIsShown, 3182, {}],
   [monthlyLimit, 3183, { NARA_MONTHLY_LIMIT: "3" }],
   [dailyLimit, 3184, { NARA_DAILY_LIMIT: "1" }],
+  [requestLimits, 3185, {}],
+  [visitorLimits, 3186, { TRUST_PROXY: "1" }],
 ];
 Promise.all(PARTS.map(async ([part, port, settings]) => {
   let site;
