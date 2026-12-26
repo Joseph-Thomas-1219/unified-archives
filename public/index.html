@@ -334,6 +334,10 @@
     @media (pointer: coarse) {
       button.chip, button.action, button.subject, button.clear, button.quiet, .saved-foot button { min-height: 40px; }
       .overview summary, .search-notes summary { padding: 10px 0; }
+      /* Small links: a taller area to tap. Padding on a link inside a line of
+         text doesn't move anything, so they look the same. */
+      .top-links a, .see-all a, .rights a, .similar a, footer a { padding-block: 5px; }
+      .years label.undated-choice { padding-block: 5px; margin-block: -5px; }
     }
 
     /* ---------- The timeline ----------
@@ -1821,6 +1825,7 @@
         const on = isSaved(item);
         saveButton.setAttribute("aria-pressed", on ? "true" : "false");
         saveButton.textContent = on ? "★ Saved" : "☆ Save";
+        saveButton.setAttribute("aria-label", `${on ? "Saved" : "Save"}: ${item.title}`); // which record, for screen readers
       };
       showSaved();
       saveButton.addEventListener("click", () => { toggleSaved(item); showSaved(); });
@@ -1829,6 +1834,7 @@
       citeButton.type = "button";
       citeButton.className = "action";
       citeButton.textContent = "Cite";
+      citeButton.setAttribute("aria-label", `Cite: ${item.title}`);
       citeButton.setAttribute("aria-expanded", "false");
       const citeBox = makeCitationBox(item);
       citeButton.addEventListener("click", () => {
