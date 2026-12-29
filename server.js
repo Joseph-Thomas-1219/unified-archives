@@ -12,6 +12,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib"); // makes answers smaller
+const crypto = require("crypto"); // makes a short fingerprint of a file
 const { yearRange, fitsRange, naraDate, europeanaDate } = require("./dates"); // reading years from messy dates
 const relevance = require("./relevance"); // the order results are shown in
 const { suggest } = require("./suggestions"); // "Also try" searches
@@ -1917,13 +1918,23 @@ function publicFilePath(pathname) {
   return file;
 }
 
-async function sendPublicFile(res, pathname) {
+// Each file is sent with a fingerprint of its contents (an "ETag"). A browser
+// may keep its copy, but must show us the fingerprint before using it again.
+// If the file is still the same, we answer 304, "not changed", without sending
+// it, so a new version of the site still shows at once.
+async function sendPublicFile(req, res, pathname) {
   const file = publicFilePath(pathname);
   if (file) {
     try {
       const body = await fs.promises.readFile(file);
-      // Fonts never change, so browsers may keep them for a year.
-      if (file.endsWith(".woff2")) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      const fingerprint = `"${crypto.createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
+      // Fonts never change, so browsers may keep them for a year without asking.
+      res.setHeader("Cache-Control", file.endsWith(".woff2") ? "public, max-age=31536000, immutable" : "no-cache");
+      res.setHeader("ETag", `W/${fingerprint}`); // W/: the host may compress the file on its way
+      if (String(req.headers["if-none-match"] || "").includes(fingerprint)) {
+        res.writeHead(304);
+        return res.end();
+      }
       res.writeHead(200, { "Content-Type": CONTENT_TYPES[path.extname(file).toLowerCase()] });
       return res.end(body);
     } catch {
@@ -2092,7 +2103,7 @@ async function handleRequest(req, res) {
   if (url.pathname === "/api/search-status") return handleSearchStatus(res, url);
   if (url.pathname === "/api/search-newspapers") return handleNewspaperSearch(req, res, url);
   if (url.pathname.startsWith("/api/")) return sendJson(res, 404, { error: "Not found." });
-  return sendPublicFile(res, url.pathname); // the search page and other files in public/
+  return sendPublicFile(req, res, url.pathname); // the search page and other files in public/
 }
 
 const server = http.createServer(async (req, res) => {

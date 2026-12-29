@@ -56,6 +56,15 @@ async function whatIsShown(site) {
   const leaked = privateFiles.filter((_, i) => answers[i].status !== 404);
   check(`files outside the public folder are refused${leaked.length ? ": " + leaked : ""}`, leaked.length === 0);
 
+  const mark = page.headers.get("etag");
+  const ask = (address, etag) => site.get(address, { headers: { "If-None-Match": etag } });
+  const again = await ask("/", mark);
+  check(`a browser that has the page isn't sent it again (${again.status})`, Boolean(mark) && again.status === 304 && again.text === "");
+  check("but it must ask each time, so a new version shows at once", page.headers.get("cache-control") === "no-cache");
+  const older = await ask("/", 'W/"an-older-version"');
+  check("a browser with an older version gets the new one", older.status === 200 && older.text === page.text);
+  check("a file that doesn't exist is still not found", (await ask("/nothing.html", mark)).status === 404);
+
   // ---------- Keys ----------
   const texts = [everything, page.text, JSON.stringify(shared), (await site.get("/api/search-status?q=badlinks")).text, site.log()];
   check("the archives' keys never appear in an answer or in the log", !texts.some((text) => Object.values(KEYS).some((key) => text.includes(key))));
