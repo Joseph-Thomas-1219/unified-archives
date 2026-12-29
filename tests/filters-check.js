@@ -66,7 +66,8 @@ const sandbox = {
   decadeGroup: element,
 };
 vm.createContext(sandbox);
-vm.runInContext("let allResults = [];\n" + page.slice(start, end), sandbox);
+const helpers = page.slice(page.indexOf("// ---------- Making page elements"), page.indexOf("// ---------- (end of making page elements)"));
+vm.runInContext("let allResults = [];\n" + helpers + page.slice(start, end), sandbox);
 const run = (code) => vm.runInContext(code, sandbox);
 
 const item = (title, source, country, isFolder) => ({ title, source, country, isFolder, type: "Text", languages: [] });

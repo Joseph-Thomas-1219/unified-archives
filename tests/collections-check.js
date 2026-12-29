@@ -52,7 +52,8 @@ const sandbox = {
   decadeGroup: element, setTimeout: (fn) => fn(),
 };
 vm.createContext(sandbox);
-vm.runInContext("let allResults = [];\n" + page.slice(start, end), sandbox);
+const helpers = page.slice(page.indexOf("// ---------- Making page elements"), page.indexOf("// ---------- (end of making page elements)"));
+vm.runInContext("let allResults = [];\n" + helpers + page.slice(start, end), sandbox);
 const run = (code) => vm.runInContext(code, sandbox);
 
 // "a1".."a7" made from one collection.

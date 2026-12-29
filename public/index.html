@@ -512,6 +512,30 @@
     const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const SITE_NAMES = { "DPLA": "DPLA", "Library of Congress": "loc.gov", "Europeana": "Europeana", "National Archives": "the National Archives Catalog" };
 
+    // ---------- Making page elements ----------
+    // Used wherever the page adds something. The text always goes in as plain
+    // text, never as HTML, since much of it was written by the archives.
+    function make(tag, className = "", text = "") {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text !== "") element.textContent = text;
+      return element;
+    }
+    function makeButton(className, text) {
+      const button = make("button", className, text);
+      button.type = "button"; // so it doesn't send the search form
+      return button;
+    }
+    // A link to another website, which opens in a new tab.
+    function makeLink(address, text) {
+      const link = make("a", "", text);
+      link.href = address;
+      link.target = "_blank";
+      link.rel = "noopener";
+      return link;
+    }
+    // ---------- (end of making page elements) ----------
+
     // Each archive's own search page, for "See all on ..." links.
     const ARCHIVES = [
       { name: "DPLA", fullName: "Digital Public Library of America", home: "https://dp.la",
@@ -841,10 +865,9 @@
         pieces.clear();
         statusLine.textContent = "Searching… ";
         sources.forEach((source, i) => {
-          const wrap = document.createElement("span");
-          wrap.className = "waiting";
-          const words = document.createElement("span");
-          const seconds = document.createElement("span");
+          const wrap = make("span", "waiting");
+          const words = make("span");
+          const seconds = make("span");
           seconds.setAttribute("aria-hidden", "true");
           wrap.append(words, seconds);
           statusLine.append(i ? " · " : "", wrap);
@@ -886,8 +909,7 @@
       stopWatchingLate();
       const rows = new Map();
       for (const { source, message } of late) {
-        const row = document.createElement("p");
-        row.textContent = message;
+        const row = make("p", "", message);
         lateBox.appendChild(row);
         rows.set(source, row);
       }
@@ -905,14 +927,14 @@
       const lines = [];
       for (const name of late) {
         if (stillLate.has(name) || withResults.includes(name)) continue;
-        const row = document.createElement("p");
+        const row = make("p");
         row.textContent = answered.includes(name)
           ? `${capitalize(inSentence(name))} answered, but had no results for this search.`
           : `${capitalize(inSentence(name))} didn't answer this time. Try again later.`;
         lines.push(row);
       }
       if (withResults.length) {
-        const row = document.createElement("p");
+        const row = make("p");
         showAddButton(row, withResults, myNumber, params, data);
         lines.push(row);
       }
@@ -958,9 +980,7 @@
     // them in it, if the page already has it.
     function showAddButton(row, names, myNumber, params, wholeList) {
       row.textContent = "";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `${names.join(" and ")} results are ready — add them`;
+      const button = makeButton("", `${names.join(" and ")} results are ready — add them`);
       button.addEventListener("click", () => addLateResults(myNumber, params, names, row, button, wholeList));
       row.appendChild(button);
     }
@@ -986,7 +1006,7 @@
       if (data.booksAndNewspapers && !data.booksMissing && booksBox.querySelector("button")) booksBox.textContent = "";
       const added = (data.results || []).filter((item) => names.includes(item.source)).length;
       const what = `${name} result${added === 1 ? "" : "s"}`;
-      const done = document.createElement("p");
+      const done = make("p");
       done.tabIndex = -1; // so the keyboard can land here once the button is gone
       done.textContent = added
         // The whole list is ranked again with the new results, so say so:
@@ -1014,10 +1034,8 @@
     // The button, with a line saying how long it takes, or what went wrong last time.
     // label: when the button does something else than the first search.
     function offerBooks(myNumber, params, problem, label = "Search Library of Congress books and newspapers", action = askForBooks) {
-      const row = document.createElement("p");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
+      const row = make("p");
+      const button = makeButton("", label);
       button.addEventListener("click", () => action(myNumber, params));
       row.append(problem ? `${problem} ` : "", button, problem ? "" : " Takes up to a minute.");
       fillBooksBox(row, button);
@@ -1025,7 +1043,7 @@
 
     // Replace what's in the box with one line of text.
     function sayAboutBooks(text) {
-      const row = document.createElement("p");
+      const row = make("p");
       row.tabIndex = -1; // so the keyboard can land here once the button is gone
       row.textContent = text;
       fillBooksBox(row, row);
@@ -1158,17 +1176,14 @@
     function showSearchNotes(query, hasDates, asked, period, countText, nothingFound) {
       const wasOpen = Boolean(searchNotes.querySelector("details")?.open); // when late results redraw it
       searchNotes.textContent = "";
-      const limits = document.createElement("p");
-      limits.textContent = "The best matches from up to 50 results per archive, not everything the archives hold.";
-      const more = document.createElement("details");
+      const limits = make("p", "", "The best matches from up to 50 results per archive, not everything the archives hold.");
+      const more = make("details");
       more.open = nothingFound || wasOpen;
-      const summary = document.createElement("summary");
-      summary.textContent = "About this list";
-      more.appendChild(summary);
+      more.appendChild(make("summary", "", "About this list"));
       if (!nothingFound) searchNotes.append(limits);
       searchNotes.append(more);
       const addNote = () => {
-        const p = document.createElement("p");
+        const p = make("p");
         more.appendChild(p);
         return p;
       };
@@ -1186,12 +1201,7 @@
         seeAll.append(hasDates ? "See all matches for these words (without your dates) on " : "See all matches for these words on ");
         archives.forEach((archive, i) => {
           if (i) seeAll.append(i === archives.length - 1 ? " or " : ", ");
-          const a = document.createElement("a");
-          a.href = archive.searchPage(query);
-          a.target = "_blank";
-          a.rel = "noopener";
-          a.textContent = inSentence(archive.name);
-          seeAll.appendChild(a);
+          seeAll.appendChild(makeLink(archive.searchPage(query), inSentence(archive.name)));
         });
         seeAll.append(".");
       }
@@ -1215,18 +1225,9 @@
       if (!suggestions.length) return;
       line.append("Also try: ");
       suggestions.forEach(({ query, note }, i) => {
-        if (i) {
-          const dot = document.createElement("span");
-          dot.className = "dot";
-          dot.textContent = " · ";
-          line.appendChild(dot);
-        }
-        const button = document.createElement("button");
-        button.type = "button";
-        const words = document.createElement("span");
-        words.className = "words";
-        words.textContent = query;
-        button.appendChild(words);
+        if (i) line.appendChild(make("span", "dot", " · "));
+        const button = makeButton();
+        button.appendChild(make("span", "words", query));
         if (note) button.append(` (${note})`);
         button.addEventListener("click", () => searchSuggestion(query, params));
         line.appendChild(button);
@@ -1255,7 +1256,7 @@
       list.forEach((archive, i) => {
         if (i) credits.append(i === list.length - 1 ? (list.length > 2 ? ", and " : " and ") : ", ");
         if (archive.name !== "Europeana") credits.append("the "); // "the Library of Congress"
-        const a = document.createElement("a");
+        const a = make("a");
         a.href = archive.home;
         a.textContent = archive.fullName;
         credits.appendChild(a);
@@ -1421,13 +1422,10 @@
     // A group's button, then its folded cards (ending with a second "Show
     // fewer" button). onChange runs after a press.
     function makeFold(group, number, onChange) {
-      const box = document.createElement("div");
-      box.className = "folded";
+      const box = make("div", "folded");
       box.id = `folded-${number}`;
       const foldButton = () => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "action fold-toggle";
+        const button = makeButton("action fold-toggle");
         button.foldKey = group.key; // to find it again after a redraw
         button.setAttribute("aria-controls", box.id);
         return button;
@@ -1473,8 +1471,7 @@
 
       const plan = planFolding(shown);
       const folded = new Set([...plan.values()].flatMap((group) => group.rest));
-      const foldedNote = document.createElement("span");
-      foldedNote.textContent = foldedText(plan);
+      const foldedNote = make("span", "", foldedText(plan));
       // Opening a collection changes only the number. Screen readers already
       // hear that the button opened, so don't read the whole status line again.
       const updateNote = () => {
@@ -1491,7 +1488,7 @@
         if (group) resultsBox.append(...makeFold(group, ++folds, updateNote));
       }
 
-      const howMany = document.createElement("strong");
+      const howMany = make("strong");
       howMany.textContent = anyFilter()
         ? `Showing ${shown.length} of ${allResults.length} results`
         : `Showing ${allResults.length} results`;
@@ -1536,10 +1533,7 @@
       const clearBox = document.getElementById("clear-box");
       clearBox.innerHTML = "";
       if (anyFilter()) {
-        const clear = document.createElement("button");
-        clear.type = "button";
-        clear.className = "clear";
-        clear.textContent = "Clear all filters";
+        const clear = makeButton("clear", "Clear all filters");
         clear.addEventListener("click", () => {
           clearFilters();
           showResults();
@@ -1550,19 +1544,15 @@
     }
 
     function facetBox(title) {
-      const box = document.createElement("div");
-      box.className = "facet";
-      const h = document.createElement("h3");
-      h.textContent = title;
-      box.appendChild(h);
+      const box = make("div", "facet");
+      box.appendChild(make("h3", "", title));
       return box;
     }
 
     // A row of clickable chips like "Text 22".
     function chipGroup(title, group, entries) {
       const box = facetBox(title);
-      const row = document.createElement("div");
-      row.className = "chips";
+      const row = make("div", "chips");
       for (const [value, count] of entries) row.appendChild(chip(group, value, count));
       box.appendChild(row);
       return box;
@@ -1572,15 +1562,13 @@
     // count is how many folders the other filters leave for it to hide.
     function folderGroup() {
       const box = facetBox("Folders");
-      const row = document.createElement("div");
-      row.className = "chips";
+      const row = make("div", "chips");
       const count = allResults.filter((item) => item.isFolder && matches(item, "folders")).length;
       const button = chip("folders", "hide", count, "Hide folders");
       button.setAttribute("aria-describedby", "folder-hint");
       row.appendChild(button);
       box.appendChild(row);
-      const note = document.createElement("p");
-      note.className = "hint";
+      const note = make("p", "hint");
       note.id = "folder-hint";
       note.textContent = "DPLA and Europeana don't say which records are folders, so some folders and collections may remain.";
       box.appendChild(note);
@@ -1589,15 +1577,10 @@
 
     // "label" is the chip's wording, when it differs from the stored value.
     function chip(group, value, count, label = value) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "chip";
+      const b = makeButton("chip");
       b.setAttribute("aria-pressed", filters[group].has(value) ? "true" : "false");
       b.append(label);
-      const c = document.createElement("span");
-      c.className = "count";
-      c.textContent = count.toLocaleString();
-      b.appendChild(c);
+      b.appendChild(make("span", "count", count.toLocaleString()));
       b.filterKey = `${group}:${value}`; // to find it again after a redraw
       b.addEventListener("click", () => toggle(group, value));
       return b;
@@ -1606,8 +1589,8 @@
     // The decade chart: one bar per decade from the earliest to the latest,
     // including empty decades so gaps in the record are visible.
     function decadeGroup() {
-      const box = document.createElement("div");
-      const heading = document.createElement("h2");
+      const box = make("div");
+      const heading = make("h2");
       heading.id = "timeline-title";
       heading.textContent = "When these results date from";
       box.appendChild(heading);
@@ -1630,20 +1613,15 @@
             ? `${peaks.slice(0, -1).join(", ")} and ${peaks[peaks.length - 1]} (${max} each)`
             : `${peaks.length} decades tied (${max} each)`;
 
-        const caption = document.createElement("p");
-        caption.className = "decade-caption";
+        const caption = make("p", "decade-caption");
         // Describes only the results above, not everything in the archives.
         caption.textContent = `Most: ${peakText}. Choose a decade to filter.`;
         box.appendChild(caption);
 
-        const chart = document.createElement("div");
-        chart.className = "decade-chart" + (filters.decade.size ? " has-selection" : "");
-        const bars = document.createElement("div");
-        bars.className = "decade-bars";
-        const axis = document.createElement("div");
-        axis.className = "decade-axis";
-        const tip = document.createElement("div");
-        tip.className = "decade-tip";
+        const chart = make("div", "decade-chart" + (filters.decade.size ? " has-selection" : ""));
+        const bars = make("div", "decade-bars");
+        const axis = make("div", "decade-axis");
+        const tip = make("div", "decade-tip");
         tip.hidden = true;
 
         const all = [];
@@ -1667,14 +1645,11 @@
 
         all.forEach((d, i) => {
           const n = counts.get(String(d)) || 0;
-          const bar = document.createElement("button");
-          bar.type = "button";
-          bar.className = "decade" + (n === 0 ? " empty" : "");
+          const bar = makeButton("decade" + (n === 0 ? " empty" : ""));
           bar.filterKey = `decade:${d}`;
           bar.setAttribute("aria-pressed", filters.decade.has(String(d)) ? "true" : "false");
           bar.setAttribute("aria-label", `${d}s: ${n} result${n === 1 ? "" : "s"}`);
-          const fill = document.createElement("span");
-          fill.className = "fill";
+          const fill = make("span", "fill");
           fill.style.height = n ? `${Math.max(3, (n / max) * 100)}%` : "0";
           bar.appendChild(fill);
           if (n) bar.addEventListener("click", () => toggle("decade", String(d)));
@@ -1683,11 +1658,8 @@
           // Hover / keyboard focus: show the count and decade above the bar.
           const showTip = () => {
             tip.textContent = "";
-            const strong = document.createElement("strong");
-            strong.textContent = n.toLocaleString();
-            const label = document.createElement("span");
-            label.className = "label";
-            label.textContent = `${d}s`;
+            const strong = make("strong", "", n.toLocaleString());
+            const label = make("span", "label", `${d}s`);
             tip.append(strong, label);
             tip.style.left = `${bar.offsetLeft + bar.offsetWidth / 2}px`;
             tip.hidden = false;
@@ -1698,8 +1670,7 @@
           bar.addEventListener("blur", () => (tip.hidden = true));
           bars.appendChild(bar);
 
-          const tick = document.createElement("span");
-          tick.textContent = labelFor(d, i);
+          const tick = make("span", "", labelFor(d, i));
           if (isChosen(d)) tick.className = "chosen";
           axis.appendChild(tick);
         });
@@ -1711,8 +1682,7 @@
       // Results dated across many years, and undated ones, get chips of their
       // own, so they can be found too.
       if (longSpans || undated) {
-        const row = document.createElement("div");
-        row.className = "chips";
+        const row = make("div", "chips");
         if (longSpans) {
           const spans = chip("decade", LONG_SPAN, longSpans);
           spans.title = `Dated across more than ${LONG_SPAN_YEARS} years, like a whole collection or a century`;
@@ -1727,12 +1697,10 @@
     // Build one result card. Using textContent (not innerHTML) means
     // odd characters in archive data can't break the page.
     function makeResultCard(item) {
-      const card = document.createElement("article");
-      card.className = "result";
+      const card = make("article", "result");
 
       if (item.thumbnail) {
-        const img = document.createElement("img");
-        img.className = "thumb";
+        const img = make("img", "thumb");
         img.src = item.thumbnail;
         img.alt = "";
         img.loading = "lazy";
@@ -1740,17 +1708,11 @@
         card.appendChild(img);
       }
 
-      const text = document.createElement("div");
-      text.className = "text";
+      const text = make("div", "text");
 
-      const heading = document.createElement("h2");
+      const heading = make("h2");
       if (item.link) {
-        const a = document.createElement("a");
-        a.href = item.link;
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.textContent = item.cardTitle || item.title;
-        heading.appendChild(a);
+        heading.appendChild(makeLink(item.link, item.cardTitle || item.title));
       } else {
         heading.textContent = item.cardTitle || item.title;
       }
@@ -1759,22 +1721,12 @@
 
       // Where a folder comes from ("From the series: ..."), for titles that
       // are only a file number or that were long.
-      if (item.fromLine) {
-        const from = document.createElement("p");
-        from.className = "meta from-line";
-        from.textContent = item.fromLine;
-        text.appendChild(from);
-      }
+      if (item.fromLine) text.appendChild(make("p", "meta from-line", item.fromLine));
       // Folders: say so, and say when it matched only inside its scanned pages.
       const folderNotes = [];
       if (item.isFolder && item.folderLabel) folderNotes.push(item.folderLabel);
       if (item.isFolder && item.tier === "weak") folderNotes.push("Your search words may appear only in its scanned pages");
-      if (folderNotes.length) {
-        const note = document.createElement("p");
-        note.className = "meta folder-note";
-        note.textContent = folderNotes.join(" · ");
-        text.appendChild(note);
-      }
+      if (folderNotes.length) text.appendChild(make("p", "meta folder-note", folderNotes.join(" · ")));
 
       text.appendChild(makeDateLine(item)); // with the type of material beside it
       if (item.passage) text.appendChild(makePassage(item.passage));
@@ -1782,17 +1734,11 @@
       addMeta(text, "Found via", item.source);
 
       if (item.rights) {
-        const p = document.createElement("p");
-        p.className = "meta rights";
+        const p = make("p", "meta rights");
         p.title = item.rights; // full statement appears when you hover
         p.append("Rights: ");
         if (item.rightsIsLink) {
-          const a = document.createElement("a");
-          a.href = item.rights;
-          a.target = "_blank";
-          a.rel = "noopener";
-          a.textContent = rightsLabel(item.rights) || "view rights statement";
-          p.appendChild(a);
+          p.appendChild(makeLink(item.rights, rightsLabel(item.rights) || "view rights statement"));
         } else {
           p.append(item.rights);
         }
@@ -1801,25 +1747,16 @@
 
       // "+ 12 similar items from this institution · search this title on DPLA"
       if (item.similarCount > 0) {
-        const p = document.createElement("p");
-        p.className = "meta similar";
+        const p = make("p", "meta similar");
         const plural = item.similarCount === 1 ? "item" : "items";
         p.append(`+ ${item.similarCount} similar ${plural} from this institution · `);
-        const a = document.createElement("a");
-        a.href = item.similarLink;
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.textContent = `search this title on ${SITE_NAMES[item.source] || item.source}`;
-        p.appendChild(a);
+        p.appendChild(makeLink(item.similarLink, `search this title on ${SITE_NAMES[item.source] || item.source}`));
         text.appendChild(p);
       }
 
       // Save and Cite.
-      const actions = document.createElement("div");
-      actions.className = "actions";
-      const saveButton = document.createElement("button");
-      saveButton.type = "button";
-      saveButton.className = "action";
+      const actions = make("div", "actions");
+      const saveButton = makeButton("action");
       const showSaved = () => {
         const on = isSaved(item);
         saveButton.setAttribute("aria-pressed", on ? "true" : "false");
@@ -1829,14 +1766,10 @@
       showSaved();
       saveButton.addEventListener("click", () => { toggleSaved(item); showSaved(); });
 
-      const citeButton = document.createElement("button");
-      citeButton.type = "button";
-      citeButton.className = "action";
-      citeButton.textContent = "Cite";
+      const citeButton = makeButton("action", "Cite");
       citeButton.setAttribute("aria-label", `Cite: ${item.title}`);
       citeButton.setAttribute("aria-expanded", "false");
-      const citeBox = document.createElement("div");
-      citeBox.className = "citation";
+      const citeBox = make("div", "citation");
       citeBox.hidden = true;
       citeButton.addEventListener("click", () => {
         if (!citeBox.hasChildNodes()) fillCitationBox(citeBox, item); // only written if someone asks for it
@@ -1850,13 +1783,10 @@
 
       // The "Details ▾" button, after Save and Cite. Cards whose record has nothing extra don't get one.
       if (makeDetailsContent(item)) {
-        const toggle = document.createElement("button");
-        toggle.type = "button";
-        toggle.className = "action details-toggle";
+        const toggle = makeButton("action details-toggle");
         toggle.setAttribute("aria-expanded", "false");
         toggle.setAttribute("aria-label", `Details for ${item.title}`);
-        const chevron = document.createElement("span");
-        chevron.className = "chevron";
+        const chevron = make("span", "chevron");
         chevron.setAttribute("aria-hidden", "true");
         chevron.textContent = "▾";
         toggle.append("Details ", chevron);
@@ -1869,19 +1799,13 @@
     // The lines of a newspaper page where the search words appear. They arrive
     // in pieces: plain text, a matched word, plain text, a matched word, ...
     function makePassage(pieces) {
-      const p = document.createElement("p");
-      p.className = "passage";
-      const note = document.createElement("span");
-      note.className = "note";
-      note.textContent = "Computer-read text from this page (expect misspellings):";
-      const lines = document.createElement("span");
-      lines.className = "lines";
+      const p = make("p", "passage");
+      const note = make("span", "note", "Computer-read text from this page (expect misspellings):");
+      const lines = make("span", "lines");
       lines.append("“…");
       pieces.forEach((piece, i) => {
         if (i % 2 === 0) return lines.append(piece);
-        const mark = document.createElement("mark");
-        mark.textContent = piece;
-        lines.appendChild(mark);
+        lines.appendChild(make("mark", "", piece));
       });
       lines.append("…”");
       p.append(note, lines);
@@ -1892,10 +1816,8 @@
     // exactly as the archive wrote it shows when you rest the pointer on it
     // (and in Details).
     function makeDateLine(item) {
-      const p = document.createElement("p");
-      p.className = "when";
-      const date = document.createElement("span");
-      date.className = "date";
+      const p = make("p", "when");
+      const date = make("span", "date");
       if (!item.date || item.undated) {
         date.textContent = "Date not stated";
         date.classList.add("unknown");
@@ -1908,9 +1830,7 @@
       }
       p.appendChild(date);
       if (item.type) {
-        const badge = document.createElement("span");
-        badge.className = "badge";
-        badge.textContent = item.type;
+        const badge = make("span", "badge", item.type);
         p.append(" ", badge);
       }
       return p;
@@ -2027,9 +1947,7 @@
     function appendCitation(parent, item, accessed) {
       for (const piece of citationPieces(item, accessed)) {
         if (piece.italic) {
-          const i = document.createElement("i");
-          i.textContent = piece.text;
-          parent.appendChild(i);
+          parent.appendChild(make("i", "", piece.text));
         } else {
           parent.append(piece.text);
         }
@@ -2038,16 +1956,11 @@
 
     // What's in the box that opens under a card when you click Cite.
     function fillCitationBox(box, item) {
-      const p = document.createElement("p");
+      const p = make("p");
       appendCitation(p, item, savedEntry(item)?.savedAt || new Date());
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.className = "action";
-      copy.textContent = "Copy citation";
+      const copy = makeButton("action", "Copy citation");
       copy.addEventListener("click", () => copyCitations([item], copy));
-      const note = document.createElement("p");
-      note.className = "note";
-      note.textContent = "Chicago style, built from the archive's record. Check it against your style guide before using it.";
+      const note = make("p", "note", "Chicago style, built from the archive's record. Check it against your style guide before using it.");
       box.append(p, copy, note);
     }
 
@@ -2077,7 +1990,7 @@
     }
 
     function copyTheOldWay(text) {
-      const box = document.createElement("textarea");
+      const box = make("textarea");
       box.value = text;
       box.setAttribute("readonly", "");
       box.style.position = "fixed";
@@ -2161,21 +2074,14 @@
         document.getElementById(button).disabled = saved.length === 0;
       }
       if (!saved.length) {
-        const empty = document.createElement("p");
-        empty.className = "saved-note";
-        empty.textContent = "Nothing saved yet. Click ☆ Save on any result to add it here.";
-        list.appendChild(empty);
+        list.appendChild(make("p", "saved-note", "Nothing saved yet. Click ☆ Save on any result to add it here."));
         return;
       }
       for (const entry of sortedSaved()) {
-        const row = document.createElement("div");
-        row.className = "saved-item";
-        const p = document.createElement("p");
+        const row = make("div", "saved-item");
+        const p = make("p");
         appendCitation(p, entry, entry.savedAt);
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "action";
-        remove.textContent = "Remove";
+        const remove = makeButton("action", "Remove");
         remove.setAttribute("aria-label", `Remove ${entry.title}`);
         remove.addEventListener("click", () => {
           const position = [...list.children].indexOf(row);
@@ -2206,7 +2112,7 @@
     function downloadFile(extension, text, type) {
       const today = new Date().toISOString().slice(0, 10);
       const url = URL.createObjectURL(new Blob([text], { type }));
-      const a = document.createElement("a");
+      const a = make("a");
       a.href = url;
       a.download = `unified-archives-sources-${today}.${extension}`;
       document.body.appendChild(a);
@@ -2290,25 +2196,18 @@
     // nothing beyond what the card already shows. Built afresh each time the
     // details open (inside the card, or in the side column).
     function makeDetailsContent(item) {
-      const panel = document.createElement("div");
-      panel.className = "details";
+      const panel = make("div", "details");
 
       // Who, where, what language: "By John Shearer · Place: Chicago · Language: English"
       const facts = [];
       if (item.creators && item.creators.length) facts.push(`By ${item.creators.join("; ")}`);
       if (item.places && item.places.length) facts.push(`Place: ${item.places.join(", ")}`);
       if (item.languages && item.languages.length) facts.push(`Language: ${item.languages.join(", ")}`);
-      if (facts.length) {
-        const p = document.createElement("p");
-        p.className = "facts";
-        p.textContent = facts.join(" · ");
-        panel.appendChild(p);
-      }
+      if (facts.length) panel.appendChild(make("p", "facts", facts.join(" · ")));
 
       // The archive's own description, with the search words highlighted.
       if (item.description) {
-        const p = document.createElement("p");
-        p.className = "desc";
+        const p = make("p", "desc");
         appendHighlighted(p, item.description, lastQuery);
         panel.appendChild(p);
       }
@@ -2316,17 +2215,10 @@
       // Up to five subject headings. Clicking one searches for that subject.
       const subjects = (item.subjects || []).slice(0, 5);
       if (subjects.length) {
-        const row = document.createElement("div");
-        row.className = "subjects";
-        const label = document.createElement("span");
-        label.className = "label";
-        label.textContent = "Subjects:";
-        row.appendChild(label);
+        const row = make("div", "subjects");
+        row.appendChild(make("span", "label", "Subjects:"));
         for (const subject of subjects) {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "subject";
-          b.textContent = niceCase(subject);
+          const b = makeButton("subject", niceCase(subject));
           b.title = `Search for "${niceCase(subject)}"`;
           b.addEventListener("click", () => searchFor(niceCase(subject)));
           row.appendChild(b);
@@ -2335,34 +2227,16 @@
       }
 
       // The larger collection it belongs to.
-      if (item.collection) {
-        const p = document.createElement("p");
-        p.className = "facts";
-        p.textContent = `Part of: ${item.collection}`;
-        panel.appendChild(p);
-      }
+      if (item.collection) panel.appendChild(make("p", "facts", `Part of: ${item.collection}`));
 
       // The date and rights exactly as the archive wrote them (the card shows
       // a tidied date and a short rights label).
       if (item.date && (item.undated || readableDate(item.date) !== item.date)) {
-        const p = document.createElement("p");
-        p.className = "raw";
-        p.textContent = `Date as the archive wrote it: ${item.date}`;
-        panel.appendChild(p);
+        panel.appendChild(make("p", "raw", `Date as the archive wrote it: ${item.date}`));
       }
       // A date borrowed from the larger group of records (National Archives folders).
-      if (item.dateNote) {
-        const p = document.createElement("p");
-        p.className = "raw";
-        p.textContent = item.dateNote;
-        panel.appendChild(p);
-      }
-      if (item.rights) {
-        const p = document.createElement("p");
-        p.className = "raw";
-        p.textContent = `Rights statement: ${item.rights}`;
-        panel.appendChild(p);
-      }
+      if (item.dateNote) panel.appendChild(make("p", "raw", item.dateNote));
+      if (item.rights) panel.appendChild(make("p", "raw", `Rights statement: ${item.rights}`));
 
       return panel.childElementCount ? panel : null;
     }
@@ -2393,9 +2267,7 @@
       let last = 0;
       for (const match of text.matchAll(pattern)) {
         parent.append(text.slice(last, match.index));
-        const mark = document.createElement("mark");
-        mark.textContent = match[0];
-        parent.appendChild(mark);
+        parent.appendChild(make("mark", "", match[0]));
         last = match.index + match[0].length;
       }
       parent.append(text.slice(last));
@@ -2425,9 +2297,7 @@
 
     function showSideEmpty() {
       sideBody.textContent = "";
-      const p = document.createElement("p");
-      p.className = "side-empty";
-      p.textContent = "Rest your pointer on a result, or click its Details button, to see more about it here.";
+      const p = make("p", "side-empty", "Rest your pointer on a result, or click its Details button, to see more about it here.");
       sideBody.appendChild(p);
       sideClose.hidden = true;
       sidePanel.classList.remove("showing");
@@ -2439,9 +2309,7 @@
       let panel = null;
       if (SIDE_MODE.matches) {
         sideBody.textContent = "";
-        const title = document.createElement("p");
-        title.className = "side-title";
-        title.textContent = item.title;
+        const title = make("p", "side-title", item.title);
         sideBody.append(title, content);
         sideClose.hidden = false;
         sidePanel.classList.add("showing");
@@ -2513,10 +2381,7 @@
     SIDE_MODE.addEventListener("change", closeDetails);
 
     function addMeta(parent, label, value) {
-      const p = document.createElement("p");
-      p.className = "meta";
-      p.textContent = `${label}: ${value}`;
-      parent.appendChild(p);
+      parent.appendChild(make("p", "meta", `${label}: ${value}`));
     }
 
     // Last step when the page opens: if the address holds a search (a shared
