@@ -1835,8 +1835,11 @@
       citeButton.textContent = "Cite";
       citeButton.setAttribute("aria-label", `Cite: ${item.title}`);
       citeButton.setAttribute("aria-expanded", "false");
-      const citeBox = makeCitationBox(item);
+      const citeBox = document.createElement("div");
+      citeBox.className = "citation";
+      citeBox.hidden = true;
       citeButton.addEventListener("click", () => {
+        if (!citeBox.hasChildNodes()) fillCitationBox(citeBox, item); // only written if someone asks for it
         citeBox.hidden = !citeBox.hidden;
         citeButton.setAttribute("aria-expanded", citeBox.hidden ? "false" : "true");
       });
@@ -2033,11 +2036,8 @@
       }
     }
 
-    // The box that opens under a card when you click Cite.
-    function makeCitationBox(item) {
-      const box = document.createElement("div");
-      box.className = "citation";
-      box.hidden = true;
+    // What's in the box that opens under a card when you click Cite.
+    function fillCitationBox(box, item) {
       const p = document.createElement("p");
       appendCitation(p, item, savedEntry(item)?.savedAt || new Date());
       const copy = document.createElement("button");
@@ -2049,7 +2049,6 @@
       note.className = "note";
       note.textContent = "Chicago style, built from the archive's record. Check it against your style guide before using it.";
       box.append(p, copy, note);
-      return box;
     }
 
     // Copy one or more citations, with italics where the program pasted into
