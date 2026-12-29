@@ -249,6 +249,72 @@ async function readJson(response, nameInSentence) {
   }
 }
 
+// Ask an archive that needs a key, and return its answer (the JSON).
+//   name: how it reads in a sentence ("the National Archives")
+//   headers: what to send along, if anything
+//   refusals: status -> the message for visitors, where we know the reason
+async function askArchive(name, url, { headers, refusals }) {
+  return withTimeLimit(TIMEOUT_MS, async (signal) => {
+    const response = await fetch(url, { headers, signal });
+    if (refusals[response.status]) throw friendlyError(refusals[response.status]);
+    if (!response.ok) {
+      console.error(`${capitalize(name)} answered with status ${response.status}`);
+      throw couldNotComplete(name);
+    }
+    return readJson(response, name);
+  });
+}
+// 401 and 403 both mean the archive didn't accept our key.
+const keyRejected = (message) => ({ 401: message, 403: message });
+
+// ---------- Searching by date ----------
+// DPLA's and Europeana's own date filters miss every record whose date isn't
+// written in a standard way (see their sections below). So with a From or To
+// year, we download as many matches as we reasonably can and read each date
+// ourselves. This does the downloading; both archives use it.
+//   name: "DPLA"          pageSize: records in one download
+//   mostPages: how many pages to download at most
+//   getPage(n): asks for page n (1, 2, ...)
+//   getFiltered(): asks for one page using the archive's own date filter
+//   read(answer): { total, records } from one of its answers
+// Returns the records (each once), notes for the visitor, and whether a part
+// is missing.
+async function downloadMatches({ name, pageSize, mostPages, getPage, getFiltered, read }) {
+  const firstPage = read(await getPage(1)); // without the first page there's nothing to show
+  const total = firstPage.total || 0;
+  const pageCount = Math.min(mostPages, Math.ceil(total / pageSize));
+  // If one of the other pages fails, keep the pages that worked rather than
+  // losing all of the archive's results.
+  const others = await Promise.allSettled(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => getPage(i + 2))
+  );
+  const worked = others.filter((a) => a.status === "fulfilled").map((a) => read(a.value));
+  let failedRequests = others.length - worked.length;
+  const recordsOf = (answers) => answers.flatMap((answer) => answer.records || []).filter(Boolean);
+  const downloaded = recordsOf([firstPage, ...worked]);
+
+  // Too many matches to check them all: also use the archive's own date
+  // filter, which reaches further for records that do have a standard date.
+  const notes = [];
+  let filtered = [];
+  if (downloaded.length < total) {
+    try {
+      filtered = recordsOf([read(await getFiltered())]);
+    } catch (err) {
+      failedRequests += 1; // optional extra; carry on with what we have
+      console.error(`${name}'s date-filtered request failed:`, err.message);
+    }
+    notes.push(
+      `${name} has ${total.toLocaleString()} matches; dates were checked for the top ` +
+        `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
+    );
+  }
+  if (failedRequests > 0) {
+    notes.push(`Part of ${name}'s results couldn't be downloaded just now, so some dated ${name} items may be missing. Searching again in a few minutes may include them.`);
+  }
+  return { records: keepOnce([...downloaded, ...filtered], (raw) => raw.id), notes, partMissing: failedRequests > 0 };
+}
+
 // ---------- Type of material ----------
 // Each archive names types its own way. These lists translate both into
 // one shared set of labels, so a photo is "Image" whichever archive it came from.
@@ -524,16 +590,8 @@ async function dplaRequest(params, ids = null) {
   // With `ids` ("a,b,c"), DPLA gives just those items.
   const url = addressWith("https://api.dp.la/v2/items" + (ids ? "/" + ids : ""), { ...params, api_key: DPLA_KEY });
 
-  return withTimeLimit(TIMEOUT_MS, async (signal) => {
-    const response = await fetch(url, { signal });
-    if (response.status === 401 || response.status === 403) {
-      throw friendlyError("DPLA rejected the API key. Check the key in your .env file.");
-    }
-    if (!response.ok) {
-      console.error(`DPLA answered with status ${response.status}`);
-      throw couldNotComplete("DPLA");
-    }
-    return readJson(response, "DPLA");
+  return askArchive("DPLA", url, {
+    refusals: keyRejected("DPLA rejected the API key. Check the key in your .env file."),
   });
 }
 
@@ -587,54 +645,24 @@ const DPLA_FIELDS = [
 ].join(",");
 
 async function searchDplaByDate(query, range) {
-  const page = (n) => dplaRequest({ q: query, page_size: DPLA_PAGE_SIZE, page: n, fields: DPLA_FIELDS });
-
-  const firstPage = await page(1); // without the first page there's nothing to show
-  const totalMatches = firstPage.count || 0;
-  const pageCount = Math.min(DPLA_DOWNLOAD_PAGES, Math.ceil(totalMatches / DPLA_PAGE_SIZE));
-  // If one of the other pages fails, keep the pages that worked rather than
-  // losing all of DPLA's results.
-  const otherAnswers = await Promise.allSettled(
-    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
-  );
-  const otherPages = otherAnswers.filter((a) => a.status === "fulfilled").map((a) => a.value);
-  let failedRequests = otherAnswers.length - otherPages.length;
-  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.docs || []).filter(Boolean);
-  const checkedAll = downloaded.length >= totalMatches;
-
-  // Too many matches to check them all: also use DPLA's own date filter,
-  // which reaches beyond the 2,000 for items that do have standardized dates.
-  const notes = [];
-  let fromDplaFilter = [];
-  if (!checkedAll) {
-    try {
-      const filtered = await dplaRequest({
-        q: query,
-        page_size: DPLA_PAGE_SIZE,
-        fields: DPLA_FIELDS,
-        "sourceResource.date.after": range.from,
-        "sourceResource.date.before": range.to,
-      });
-      fromDplaFilter = (filtered.docs || []).filter(Boolean);
-    } catch (err) {
-      failedRequests += 1; // optional extra; carry on with what we have
-      console.error("DPLA's date-filtered request failed:", err.message);
-    }
-    notes.push(
-      `DPLA has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
-        `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
-    );
-  }
-  if (failedRequests > 0) {
-    notes.push("Part of DPLA's results couldn't be downloaded just now, so some dated DPLA items may be missing. Searching again in a few minutes may include them.");
-  }
-
-  // Keep each item once, then sort them by their dates.
-  const unique = keepOnce([...downloaded, ...fromDplaFilter], (raw) => raw.id);
-  const { inRange, undatedItems } = sortByYears(cleanAll("DPLA", unique, (raw) => cleanDplaItem(unflatten(raw))), range);
+  const matches = { q: query, page_size: DPLA_PAGE_SIZE };
+  const { records, notes, partMissing } = await downloadMatches({
+    name: "DPLA",
+    pageSize: DPLA_PAGE_SIZE,
+    mostPages: DPLA_DOWNLOAD_PAGES,
+    getPage: (n) => dplaRequest({ ...matches, page: n, fields: DPLA_FIELDS }),
+    getFiltered: () => dplaRequest({
+      ...matches,
+      fields: DPLA_FIELDS,
+      "sourceResource.date.after": range.from,
+      "sourceResource.date.before": range.to,
+    }),
+    read: (answer) => ({ total: answer.count, records: answer.docs }),
+  });
+  const { inRange, undatedItems } = sortByYears(cleanAll("DPLA", records, (raw) => cleanDplaItem(unflatten(raw))), range);
 
   // (The thumbnail addresses here still need the Calisphere fix, below.)
-  const idByThumbnail = new Map([...downloaded, ...fromDplaFilter].map((raw) => [raw["object"], raw.id]));
+  const idByThumbnail = new Map(records.map((raw) => [raw["object"], raw.id]));
 
   // Same mix of material as an ordinary search, picked from the in-range items.
   const ofType = (label, count) => inRange.filter((item) => item.type === label).slice(0, count);
@@ -654,7 +682,7 @@ async function searchDplaByDate(query, range) {
     undated: undatedItems.length,
     undatedResults,
     notes,
-    incomplete: failedRequests > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
+    incomplete: partMissing, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
   };
 }
 
@@ -869,19 +897,16 @@ const LOC_SLOW_FORMATS = ["books", "newspapers"];
 const LOC_SLOW_PER_FORMAT = 20;
 
 function locFormatUrl(format, query, range, perFormat) {
-  const url = new URL(`https://www.loc.gov/${format}/`);
-  url.searchParams.set("q", query);
-  url.searchParams.set("fo", "json");
-  url.searchParams.set("c", perFormat);
-  url.searchParams.set("at", "results,pagination"); // only the parts we use
-  // Only items you can actually look at online (skips catalog-only entries).
-  url.searchParams.set("fa", "online-format:image");
-  // The Library's own date filter works well, since its dates are tidy.
-  // It needs both ends, so a blank one becomes year 1000 or 2100.
-  if (range.from || range.to) {
-    url.searchParams.set("dates", `${range.from || 1000}/${range.to || 2100}`);
-  }
-  return url;
+  return addressWith(`https://www.loc.gov/${format}/`, {
+    q: query,
+    fo: "json",
+    c: perFormat,
+    at: "results,pagination", // only the parts we use
+    fa: "online-format:image", // only items you can actually look at online (skips catalog-only entries)
+    // The Library's own date filter works well, since its dates are tidy.
+    // It needs both ends, so a blank one becomes year 1000 or 2100.
+    dates: range.from || range.to ? `${range.from || 1000}/${range.to || 2100}` : null,
+  });
 }
 
 // The main Library search: photos, manuscripts and maps.
@@ -903,10 +928,10 @@ function searchLoc(query, range, parts) {
 function searchLocSlow(query, range, parts) {
   if (locIsBusy(LOC_SLOW_FORMATS.length - (parts ? parts.size : 0))) return Promise.reject(locBusyError());
   return searchLocFormats(LOC_SLOW_FORMATS, LOC_SLOW_PER_FORMAT, query, range, parts).then(async (answer) => {
-    await addPassages([...answer.results, ...(answer.undatedResults || [])], query);
+    const items = [...answer.results, ...answer.undatedResults];
+    await addPassages(items, query);
     // Marked, so the page can count them when it adds them to the list.
-    answer.results.forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
-    (answer.undatedResults || []).forEach((item) => { item.sourcePart = "Library of Congress books and newspapers"; });
+    for (const item of items) item.sourcePart = "Library of Congress books and newspapers";
     return answer;
   });
 }
@@ -1084,16 +1109,9 @@ function cleanEuropeanaItem(item) {
 
 async function europeanaRequest(params) {
   const url = addressWith("https://api.europeana.eu/record/v2/search.json", params);
-  return withTimeLimit(TIMEOUT_MS, async (signal) => {
-    const response = await fetch(url, { headers: { "X-Api-Key": EUROPEANA_KEY }, signal });
-    if (response.status === 401 || response.status === 403) {
-      throw friendlyError("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file.");
-    }
-    if (!response.ok) {
-      console.error(`Europeana answered with status ${response.status}`);
-      throw couldNotComplete("Europeana");
-    }
-    return readJson(response, "Europeana");
+  return askArchive("Europeana", url, {
+    headers: { "X-Api-Key": EUROPEANA_KEY },
+    refusals: keyRejected("Europeana rejected the API key. Check EUROPEANA_API_KEY in your .env file."),
   });
 }
 
@@ -1110,48 +1128,17 @@ async function searchEuropeana(query, range) {
 // "year" (44 of the top 100 for "mexican revolution"), so, as with DPLA, we
 // download up to 500 matches and read each date ourselves.
 async function searchEuropeanaByDate(query, range) {
-  // Europeana counts results from 1, so pages start at 1, 101, 201, ...
-  const page = (n) => europeanaRequest({ query, rows: EUROPEANA_PAGE_SIZE, start: 1 + (n - 1) * EUROPEANA_PAGE_SIZE, profile: "standard" });
-
-  const firstPage = await page(1);
-  const totalMatches = firstPage.totalResults || 0;
-  const pageCount = Math.min(EUROPEANA_DOWNLOAD_PAGES, Math.ceil(totalMatches / EUROPEANA_PAGE_SIZE));
-  // As with DPLA: if one of the other pages fails, keep the pages that worked.
-  const otherAnswers = await Promise.allSettled(
-    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => page(i + 2))
-  );
-  const otherPages = otherAnswers.filter((a) => a.status === "fulfilled").map((a) => a.value);
-  let failedRequests = otherAnswers.length - otherPages.length;
-  const downloaded = [firstPage, ...otherPages].flatMap((p) => p.items || []).filter(Boolean);
-
-  // Too many matches to check them all: also add Europeana's own year filter,
-  // which reaches further for records that do have a year.
-  const notes = [];
-  let fromEuropeanaFilter = [];
-  if (downloaded.length < totalMatches) {
-    try {
-      const filtered = await europeanaRequest({
-        query,
-        rows: EUROPEANA_PAGE_SIZE,
-        profile: "standard",
-        qf: `YEAR:[${range.from || "*"} TO ${range.to || "*"}]`,
-      });
-      fromEuropeanaFilter = (filtered.items || []).filter(Boolean);
-    } catch (err) {
-      failedRequests += 1; // optional extra; carry on with what we have
-      console.error("Europeana's date-filtered request failed:", err.message);
-    }
-    notes.push(
-      `Europeana has ${totalMatches.toLocaleString()} matches; dates were checked for the top ` +
-        `${downloaded.length.toLocaleString()}. Add more search words to narrow it.`
-    );
-  }
-  if (failedRequests > 0) {
-    notes.push("Part of Europeana's results couldn't be downloaded just now, so some dated Europeana items may be missing. Searching again in a few minutes may include them.");
-  }
-
-  const unique = keepOnce([...downloaded, ...fromEuropeanaFilter], (raw) => raw.id);
-  const { inRange, undatedItems } = sortByYears(cleanAll("Europeana", unique, cleanEuropeanaItem), range);
+  const matches = { query, rows: EUROPEANA_PAGE_SIZE };
+  const { records, notes, partMissing } = await downloadMatches({
+    name: "Europeana",
+    pageSize: EUROPEANA_PAGE_SIZE,
+    mostPages: EUROPEANA_DOWNLOAD_PAGES,
+    // Europeana counts results from 1, so pages start at 1, 101, 201, ...
+    getPage: (n) => europeanaRequest({ ...matches, start: 1 + (n - 1) * EUROPEANA_PAGE_SIZE, profile: "standard" }),
+    getFiltered: () => europeanaRequest({ ...matches, profile: "standard", qf: `YEAR:[${range.from || "*"} TO ${range.to || "*"}]` }),
+    read: (answer) => ({ total: answer.totalResults, records: answer.items }),
+  });
+  const { inRange, undatedItems } = sortByYears(cleanAll("Europeana", records, cleanEuropeanaItem), range);
 
   return {
     total: inRange.length,
@@ -1159,7 +1146,7 @@ async function searchEuropeanaByDate(query, range) {
     undated: undatedItems.length,
     undatedResults: keepUndated(undatedItems),
     notes,
-    incomplete: failedRequests > 0, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
+    incomplete: partMissing, // so it is saved only briefly (INCOMPLETE_KEEP_MS)
   };
 }
 
@@ -1359,23 +1346,12 @@ async function naraRequest(params) {
         : "The National Archives is left out of searches for the rest of today: the site has used today's share of the requests its key allows."
     );
   }
-  const url = addressWith(NARA_SEARCH_URL, params);
-  return withTimeLimit(TIMEOUT_MS, async (signal) => {
-    const response = await fetch(url, {
-      headers: { "x-api-key": NARA_KEY, "Content-Type": "application/json", "User-Agent": USER_AGENT },
-      signal,
-    });
-    if (response.status === 401 || response.status === 403) {
-      throw friendlyError("The National Archives rejected the API key. Check NARA_API_KEY in your .env file.");
-    }
-    if (response.status === 429) {
-      throw friendlyError("The National Archives isn't accepting more searches from this site right now. Try again later to include its results.");
-    }
-    if (!response.ok) {
-      console.error(`The National Archives answered with status ${response.status}`);
-      throw couldNotComplete("the National Archives");
-    }
-    return readJson(response, "the National Archives");
+  return askArchive("the National Archives", addressWith(NARA_SEARCH_URL, params), {
+    headers: { "x-api-key": NARA_KEY, "Content-Type": "application/json", "User-Agent": USER_AGENT },
+    refusals: {
+      ...keyRejected("The National Archives rejected the API key. Check NARA_API_KEY in your .env file."),
+      429: "The National Archives isn't accepting more searches from this site right now. Try again later to include its results.",
+    },
   });
 }
 
@@ -1474,12 +1450,12 @@ function groupingTitle(title) {
 // "1913-02-09–1913-02-19" or "May 3, 1967" are; "1970", "1934–1935" and
 // "ca. 1920" are not. Many different photos share a year, so only
 // day- or month-level dates are used for grouping.
+const ISO_DAY = /\b\d{4}-\d{2}(-\d{2})?\b/; // 1913-02 or 1913-02-09
+const SLASH_DAY = /\b\d{4}\/\d{2}\/\d{2}\b/; // 1969/06/16
+const MONTH_NAME = new RegExp(`\\b(?:${MONTH_NAMES})\\b`, "i"); // May 3, 1967
 function hasDayOrMonth(date) {
   if (typeof date !== "string") return false;
-  const isoDay = /\b\d{4}-\d{2}(-\d{2})?\b/; // 1913-02 or 1913-02-09
-  const slashDay = /\b\d{4}\/\d{2}\/\d{2}\b/; // 1969/06/16
-  const monthName = new RegExp(`\\b(?:${MONTH_NAMES})\\b`, "i"); // May 3, 1967
-  return isoDay.test(date) || slashDay.test(date) || monthName.test(date);
+  return ISO_DAY.test(date) || SLASH_DAY.test(date) || MONTH_NAME.test(date);
 }
 
 // The ways an item can match a group (see above). Titles with nothing left
@@ -1983,6 +1959,14 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// For a visitor over the search limit. Retry-After: how long to wait, in seconds.
+function sendTooManySearches(res, whatNext) {
+  res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
+  return sendJson(res, 429, {
+    error: `You've run a lot of searches in a short time. Please wait a few minutes, then ${whatNext}.`,
+  });
+}
+
 // The page asking for search results
 async function handleSearch(req, res, url) {
   const request = readSearchRequest(url);
@@ -1990,10 +1974,7 @@ async function handleSearch(req, res, url) {
 
   // Only a search that will ask an archive counts toward the limit (see above).
   if (reachesAnArchive(request) && overSearchLimit(visitorAddress(req))) {
-    res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
-    return sendJson(res, 429, {
-      error: "You've run a lot of searches in a short time. Please wait a few minutes, then search again.",
-    });
+    return sendTooManySearches(res, "search again");
   }
 
   // The page adds early=1 to get a first list from the quick archives while
@@ -2056,12 +2037,7 @@ function handleNewspaperSearch(req, res, url) {
   if (!inFlight.has(key)) {
     // Checked first, so a "busy" answer doesn't count against the visitor.
     if (locIsBusy(partMissing ? saved.missing.length : LOC_SLOW_FORMATS.length)) return sendJson(res, 503, { error: locBusyMessage() });
-    if (overSearchLimit(visitorAddress(req))) {
-      res.setHeader("Retry-After", String(SEARCH_LIMIT_WINDOW_MS / 1000));
-      return sendJson(res, 429, {
-        error: "You've run a lot of searches in a short time. Please wait a few minutes, then try again.",
-      });
-    }
+    if (overSearchLimit(visitorAddress(req))) return sendTooManySearches(res, "try again");
     if (partMissing) {
       trackSearch(source, key, request.query, request.range, source.search(request.query, request.range, saved.parts), false);
     } else {
